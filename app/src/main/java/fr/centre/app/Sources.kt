@@ -1,0 +1,87 @@
+package fr.centre.app
+
+import java.time.Instant
+import java.time.ZoneId
+
+/** Résultat brut d'une lecture chez une source. */
+sealed interface Fetched {
+    data class Doc(val json: String) : Fetched
+    data class Failed(val reason: String) : Fetched
+    /** Application présente qui ne publie encore rien. */
+    data object NoProvider : Fetched
+    data object NotInstalled : Fetched
+}
+
+fun interface Fetcher { fun fetch(app: App): Fetched }
+
+/** Ce que Centre garde d'une source : sa dernière ligne lue (le jour même seulement) et l'heure et la raison du dernier échec. */
+data class Memo(
+    val doc: String? = null,
+    val successAt: Long = 0,
+    val failureAt: Long = 0,
+    val failure: String = "",
+)
+
+interface MemoStore {
+    fun get(app: App): Memo
+    fun put(app: App, memo: Memo)
+}
+
+/**
+ * État d'une source après lecture. [reading] : ligne à afficher, null si rien de lisible aujourd'hui.
+ * [stale] : la dernière lecture a échoué et [reading] date de [Memo.successAt].
+ */
+data class SourceState(
+    val app: App,
+    val installed: Boolean,
+    val published: Boolean,
+    val reading: Reading?,
+    val stale: Boolean,
+    val memo: Memo,
+)
+
+class Sources(
+    private val fetcher: Fetcher,
+    private val store: MemoStore,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val zone: () -> ZoneId = ZoneId::systemDefault,
+) {
+    fun readAll(): List<SourceState> = App.entries.map(::read)
+
+    /**
+     * Relit une source. Une lecture ratée garde la dernière ligne lue le même jour et note la raison.
+     * Au changement de jour, la ligne gardée est effacée : elle parlerait d'hier.
+     */
+    fun read(app: App): SourceState {
+        val fetched = fetcher.fetch(app)
+        val at = now()
+        val old = store.get(app).let { if (it.doc != null && !sameDay(it.successAt, at)) it.copy(doc = null) else it }
+        fun failed(reason: String, published: Boolean = true): SourceState {
+            val memo = old.copy(failureAt = at, failure = reason)
+            store.put(app, memo)
+            val kept = memo.doc?.let { (Contract.parse(app, it) as? Parsed.Ok)?.reading }
+            return SourceState(app, true, published, kept, kept != null, memo)
+        }
+        return when (fetched) {
+            Fetched.NotInstalled -> {
+                store.put(app, Memo())
+                SourceState(app, false, false, null, false, Memo())
+            }
+            Fetched.NoProvider -> failed("cette version ne publie pas de ligne", published = false)
+            is Fetched.Failed -> failed(fetched.reason)
+            is Fetched.Doc -> when (val p = Contract.parse(app, fetched.json)) {
+                is Parsed.Bad -> failed(p.reason)
+                // Le dernier échec reste noté : il aide à comprendre une panne passagère.
+                is Parsed.Ok -> old.copy(doc = fetched.json, successAt = at).let {
+                    store.put(app, it)
+                    SourceState(app, true, true, p.reading, false, it)
+                }
+            }
+        }
+    }
+
+    private fun sameDay(a: Long, b: Long): Boolean {
+        val z = zone()
+        return Instant.ofEpochMilli(a).atZone(z).toLocalDate() == Instant.ofEpochMilli(b).atZone(z).toLocalDate()
+    }
+}
