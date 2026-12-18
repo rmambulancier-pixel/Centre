@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.util.SizeF
@@ -33,12 +34,22 @@ class WidgetTest {
     private val small = SizeF(402f, 338f)
     private val large = SizeF(402f, 455f)
 
-    private fun renderer() = WidgetRenderer(ctx) { app ->
+    private fun renderer() = WidgetRenderer(ctx, ::dress) { app ->
         val f = File(System.getProperty("centre.icones").orEmpty(), "${app.name}.png")
         if (f.isFile) BitmapDrawable(ctx.resources, BitmapFactory.decodeFile(f.path)) else ColorDrawable(WidgetRenderer.appColor(app))
     }
 
-    private val hours = Line(App.MESHEURES, "Travail · 8h00 → 16h30", "Demain · Repos", Tone.ORANGE,
+    /** Police plus large que celle du test : Google Sans si elle est fournie, sinon lettres espacées. */
+    private var wide = true
+    private val fonts = listOf(400, 500).associateWith { File(System.getProperty("centre.police").orEmpty(), "gs$it.ttf") }
+    private fun dress(v: View) {
+        if (v is ViewGroup) (0 until v.childCount).forEach { dress(v.getChildAt(it)) }
+        if (v !is TextView || !wide) return
+        val file = fonts.getValue(if (v.id == R.id.titre || v.id == R.id.principal) 500 else 400)
+        if (file.isFile) v.typeface = Typeface.createFromFile(file) else v.letterSpacing = 0.045f
+    }
+
+    private val hours = Line(App.MESHEURES, "Travail · 8h30 → 16h30", "Demain · Repos", Tone.ORANGE,
         listOf(Bar("Sem.", "20h30 / 48h00", 43, Tone.GREEN), Bar("Quat.", "61h30 / 70h00", 88, Tone.ORANGE)))
     private val usual = listOf(
         hours,
@@ -54,6 +65,7 @@ class WidgetTest {
         val (rv, fits) = renderer().render(lines, listOf(size))
         val d = ctx.resources.displayMetrics.density
         val v = rv.apply(ctx, FrameLayout(ctx))
+        dress(v)
         v.findViewById<android.widget.TextClock>(R.id.date).refreshTime()
         assertTrue("date absente", v.findViewById<TextView>(R.id.date).text.isNotEmpty())
         v.measure(View.MeasureSpec.makeMeasureSpec((size.width * d).toInt(), View.MeasureSpec.EXACTLY),
@@ -68,6 +80,14 @@ class WidgetTest {
         assertTrue("haut coupé", v.findViewById<View>(R.id.entete).top >= 0)
         assertTrue("bas coupé : ${rows.bottom} > ${v.height}", rows.bottom <= v.height)
         (0 until count).forEach { assertTrue(rows.getChildAt(it).bottom <= rows.height) }
+    }
+
+    /** En-tête et textes des barres affichés en entier (constaté coupés en 0.2 sur le Pixel). */
+    private fun uncut(v: View) {
+        val row = v.findViewById<ViewGroup>(R.id.lignes).getChildAt(0)
+        listOf(v.findViewById<TextView>(R.id.titre), row.findViewById(R.id.barre1_texte), row.findViewById(R.id.barre2_texte)).forEach {
+            assertTrue("coupé : ${it.text}", it.paint.measureText(it.text.toString()) <= it.width)
+        }
     }
 
     private fun save(v: View, name: String) {
@@ -88,9 +108,7 @@ class WidgetTest {
             assertTrue(fit.look.names)
             val title = v.findViewById<ViewGroup>(R.id.lignes).getChildAt(0).findViewById<TextView>(R.id.principal)
             assertEquals("titre de MesHeures", 1, title.lineCount)
-            val header = v.findViewById<TextView>(R.id.titre)
-            assertEquals("en-tête coupé", 0, header.layout.getEllipsisCount(0))
-            assertTrue("en-tête trop large", header.layout.getLineWidth(0) <= header.width)
+            uncut(v)
             val d = ctx.resources.displayMetrics.density
             assertTrue("vide", v.findViewById<View>(R.id.entete).top / d <= 24)
         }
@@ -107,6 +125,11 @@ class WidgetTest {
     @Test fun `entier avec des textes agrandis de 30 pour cent`() {
         RuntimeEnvironment.setFontScale(1.3f)
         for (size in listOf(small, large)) view(usual, size).let { (v, f) -> println("130 % $f"); whole(v, 4) }
+    }
+
+    @Test fun `entier avec la police standard`() {
+        wide = false
+        for (size in listOf(small, large)) view(usual, size).let { (v, _) -> whole(v, 4); uncut(v) }
     }
 
     @Test fun `aucune application, message`() {

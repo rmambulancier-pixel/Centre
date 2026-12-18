@@ -111,7 +111,8 @@ class PhoneTest {
             SourceState(App.ETAL, true, false, null, false, Memo(failureAt = t, failure = "cette version ne publie pas de ligne")),
             SourceState(App.MONEYPILOT, true, true, null, false, Memo(failureAt = t, failure = "accès refusé par l'application")),
             ok(App.COFFRE, "Délai dans 4 jours", "J-4", stale = true),
-        ), App.entries.associateWith { "1.0-test" }, listOf(Fit(android.util.SizeF(402f, 338f), Look.SERREE, 320f, 1f)))
+        ), App.entries.associateWith { "1.0-test" }, listOf(Fit(android.util.SizeF(402f, 338f), Look.SERREE, 320f, 1f)),
+            listOf(Entry(t, listOf(Cause.SIGNAL), listOf(App.COFFRE)), Entry(t - 300_000, listOf(Cause.ALARME), emptyList())))
         val all = texts(activity.window.decorView)
         listOf("Relecture ratée", "accès refusé", "ne publie pas encore", "lecture autorisée").forEach { w -> assertTrue(w, all.any { w in it }) }
         val v = activity.findViewById<View>(R.id.sources).parent as View

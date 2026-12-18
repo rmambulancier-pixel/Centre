@@ -6,7 +6,7 @@ permission, donc pas d'accès à internet. Aucun calcul, aucun chiffre inventé.
 
 ## État
 
-Version 0.2.0, en cours : widget aux tailles 5 × 3 et 5 × 4, en plus du diagnostic. La relecture sur signal arrive en 0.3.
+Version 0.3.0 : widget à 5 × 3 et 5 × 4, diagnostic, relecture sur signal et par alarme sans réveil.
 
 ## Code
 
@@ -15,13 +15,21 @@ Version 0.2.0, en cours : widget aux tailles 5 × 3 et 5 × 4, en plus du diagno
 - `Lines.kt` : lignes à afficher.
 - `PhoneFetcher.kt` : vérification du paquet et du certificat, puis lecture.
 - `WidgetRenderer.kt` : dessin du widget, présentation choisie en mesurant le contenu.
-- `CentreWidget.kt` : widget et relecture.
+- `CentreWidget.kt` : widget, signal des sources, alarme et relecture.
+- `Coalescer.kt` : demandes regroupées, aucune perdue.
+- `Journal.kt` : les douze dernières relectures, sans valeur lue.
 - `DiagnosticActivity.kt` : écran de diagnostic.
 
 ## Ce que Centre garde
 
 Par source : la dernière ligne lue, effacée à la première relecture du lendemain, l'heure de la dernière réussite, l'heure
-et la raison du dernier échec. Stockage privé, exclu des sauvegardes et des transferts.
+et la raison du dernier échec. Plus l'heure et la cause des douze dernières relectures. Stockage privé, exclu des sauvegardes et des transferts.
+
+## Fraîcheur
+
+1. Une source envoie `fr.centre.app.action.REFRESH` au paquet `fr.centre.app` quand sa ligne change.
+2. Alarme toutes les 5 minutes environ, sans réveiller le téléphone : écran éteint, elle attend le rallumage.
+3. Rythme d'Android, 30 minutes.
 
 ## Compiler et signer
 

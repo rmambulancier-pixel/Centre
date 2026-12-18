@@ -16,15 +16,18 @@ import android.util.SizeF
 import android.util.TypedValue.COMPLEX_UNIT_DIP
 import android.util.TypedValue.COMPLEX_UNIT_SP
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.RemoteViews
+import android.widget.TextView
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.math.floor
 
 /** Présentations, de la plus ample à la plus serrée. [pad] : marge haute et basse de chaque ligne, en dp. */
 enum class Look(val label: String, val names: Boolean, val title: Float, val detail: Float, val icon: Int, val pad: Int, val twoLines: Boolean) {
-    AMPLE("ample", true, 17f, 13f, 48, 9, true),
+    AMPLE("ample", true, 16f, 13f, 48, 9, true),
     NORMAL("normale", true, 16f, 12f, 44, 7, true),
     SERREE("serrée", true, 15f, 12f, 40, 5, true),
     COMPACTE("compacte", true, 14f, 11f, 36, 3, true),
@@ -40,19 +43,31 @@ data class Fit(val size: SizeF, val look: Look, val needed: Float, val extra: Fl
  * présentation la plus ample qui tient entière : ni seuil fixe (LECONS.md, 6), ni ligne coupée. La place restante est
  * partagée entre les lignes, avec une limite pour éviter les grands vides.
  */
-class WidgetRenderer(private val ctx: Context, private val iconOf: (App) -> Drawable? = { icon(ctx, it) }) {
+class WidgetRenderer(
+    private val ctx: Context,
+    /** Après la création des vues à mesurer : les tests y posent la police du Pixel. */
+    private val onInflate: (View) -> Unit = {},
+    private val iconOf: (App) -> Drawable? = { icon(ctx, it) },
+) {
     private val density = ctx.resources.displayMetrics.density
+    private val headScales = mutableMapOf<Pair<Float, Int>, Float>()
+    private val widths = mutableMapOf<Triple<Line, Look, Float>, Pair<Float, Float>>()
     private val icons = mutableMapOf<Pair<App, Int>, Bitmap?>()
 
     fun render(lines: List<Line>, sizes: List<SizeF>): Pair<RemoteViews, List<Fit>> {
         val fits = sizes.distinct().map { fit(lines, it) }
-        val views = fits.associate { it.size to build(lines, it.look, it.extra) }
+        val views = fits.associate { it.size to build(lines, it.look, it.extra, it.size.width) }
         return (if (views.size == 1) views.values.single() else RemoteViews(views)) to fits
     }
 
     internal fun fit(lines: List<Line>, size: SizeF): Fit {
-        val tried = Look.entries.map { it to height(build(lines, it, 0f), size.width) }
-        val (look, needed) = tried.firstOrNull { it.second <= size.height } ?: tried.last()
+        var look = Look.entries.first()
+        var needed = height(build(lines, look, 0f, size.width), size.width)
+        for (next in Look.entries.drop(1)) {
+            if (needed <= size.height) break
+            look = next
+            needed = height(build(lines, look, 0f, size.width), size.width)
+        }
         val spare = (size.height - needed - SAFETY).coerceAtLeast(0f)
         // Chaque ligne a deux marges, l'en-tête compte pour une ligne.
         return Fit(size, look, needed, (spare / (2 * (lines.size + 1))).coerceAtMost(MAX_EXTRA))
@@ -60,28 +75,75 @@ class WidgetRenderer(private val ctx: Context, private val iconOf: (App) -> Draw
 
     /** Hauteur réelle du contenu, en dp, à cette largeur, police et taille de texte du téléphone comprises. */
     private fun height(views: RemoteViews, widthDp: Float): Float {
+        return measured(views, widthDp).measuredHeight / density
+    }
+
+    private fun measured(views: RemoteViews, widthDp: Float): View {
         val v = views.apply(ctx, FrameLayout(ctx))
+        onInflate(v)
         v.measure(
             View.MeasureSpec.makeMeasureSpec((widthDp * density).toInt(), View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
         )
-        return v.measuredHeight / density
+        return v
     }
 
-    private fun build(lines: List<Line>, look: Look, extra: Float): RemoteViews {
-        val rv = RemoteViews(ctx.packageName, R.layout.widget_centre)
-        val head = look.pad + 2 + extra
-        rv.setViewPadding(R.id.entete, px(18f), px(head + 4), px(14f), px(head))
+    private fun textWidth(v: TextView, text: CharSequence = v.text) = v.paint.measureText(text.toString())
+
+    /** Réduction de l'en-tête (1 au plus) pour que le titre, la plus longue date et le nombre d'applis tiennent entiers. */
+    private fun headScale(lines: List<Line>, widthDp: Float): Float = headScales.getOrPut(widthDp to lines.size) {
+        val v = measured(RemoteViews(ctx.packageName, R.layout.widget_centre).apply { head(this, lines, 0f, 1f) }, widthDp)
+        val head = v.findViewById<ViewGroup>(R.id.entete)
+        val chevron = head.getChildAt(head.childCount - 1).measuredWidth
+        val room = head.measuredWidth - head.paddingLeft - head.paddingRight - chevron - 8 * density
+        val need = textWidth(v.findViewById(R.id.titre)) + textWidth(v.findViewById(R.id.date), LONGEST_DATE) +
+            textWidth(v.findViewById(R.id.nombre))
+        (room / need).coerceIn(0.75f, 1f)
+    }
+
+    /** Largeur des barres, en dp, pour que leurs textes tiennent entiers. */
+    private fun barsWidth(line: Line, look: Look, widthDp: Float): Float {
+        if (line.bars.isEmpty()) return MIN_BARS
+        val v = measured(row(line, look, 0f, true, true, look.title, MIN_BARS), widthDp)
+        val widest = maxOf(textWidth(v.findViewById(R.id.barre1_texte)), textWidth(v.findViewById(R.id.barre2_texte)))
+        return (widest / density + 2).coerceIn(MIN_BARS, MAX_BARS)
+    }
+
+    /** Taille du titre : réduite de 2 au plus si cela lui évite une seconde ligne, sinon laissée telle quelle. */
+    private fun titleSize(line: Line, look: Look, bars: Float, widthDp: Float): Float {
+        val title = measured(row(line, look, 0f, true, true, look.title, bars), widthDp).findViewById<TextView>(R.id.principal)
+        val ratio = (title.measuredWidth - density) / textWidth(title)
+        if (ratio >= 1f) return look.title
+        val fitting = floor(look.title * ratio * 4) / 4
+        return if (fitting >= look.title - 2) fitting else look.title
+    }
+
+    private fun head(rv: RemoteViews, lines: List<Line>, pad: Float, scale: Float) {
+        rv.setViewPadding(R.id.entete, px(18f), px(pad + 4), px(14f), px(pad))
+        rv.setTextViewTextSize(R.id.titre, COMPLEX_UNIT_SP, 15 * scale)
+        rv.setTextViewTextSize(R.id.date, COMPLEX_UNIT_SP, 13 * scale)
+        rv.setTextViewTextSize(R.id.nombre, COMPLEX_UNIT_SP, 13 * scale)
         rv.setTextViewText(R.id.nombre, if (lines.isEmpty()) "" else " · ${lines.size} appli${if (lines.size > 1) "s" else ""}")
+    }
+
+    private fun build(lines: List<Line>, look: Look, extra: Float, widthDp: Float): RemoteViews {
+        val rv = RemoteViews(ctx.packageName, R.layout.widget_centre)
+        head(rv, lines, look.pad + 2 + extra, headScale(lines, widthDp))
         rv.setOnClickPendingIntent(R.id.entete, open(Intent(ctx, DiagnosticActivity::class.java), 1))
         rv.setViewVisibility(R.id.vide, if (lines.isEmpty()) View.VISIBLE else View.GONE)
         rv.setTextViewText(R.id.vide, ctx.getString(R.string.widget_empty))
         rv.removeAllViews(R.id.lignes)
-        lines.forEachIndexed { i, line -> rv.addView(R.id.lignes, row(line, look, extra, first = i == 0, last = i == lines.lastIndex)) }
+        lines.forEachIndexed { i, line ->
+            val (title, bars) = widths.getOrPut(Triple(line, look, widthDp)) {
+                val bars = barsWidth(line, look, widthDp)
+                titleSize(line, look, bars, widthDp) to bars
+            }
+            rv.addView(R.id.lignes, row(line, look, extra, first = i == 0, last = i == lines.lastIndex, title, bars))
+        }
         return rv
     }
 
-    private fun row(line: Line, look: Look, extra: Float, first: Boolean, last: Boolean): RemoteViews {
+    private fun row(line: Line, look: Look, extra: Float, first: Boolean, last: Boolean, title: Float, bars: Float): RemoteViews {
         val rv = RemoteViews(ctx.packageName, R.layout.widget_ligne)
         val pad = look.pad + extra
         rv.setViewVisibility(R.id.filet, if (first) View.GONE else View.VISIBLE)
@@ -97,7 +159,7 @@ class WidgetRenderer(private val ctx: Context, private val iconOf: (App) -> Draw
         rv.setTextViewTextSize(R.id.nom, COMPLEX_UNIT_SP, look.detail)
         rv.setTextViewText(R.id.principal, line.main)
         rv.setTextColor(R.id.principal, if (line.muted) GREY else WHITE)
-        rv.setTextViewTextSize(R.id.principal, COMPLEX_UNIT_SP, look.title)
+        rv.setTextViewTextSize(R.id.principal, COMPLEX_UNIT_SP, title)
         rv.setInt(R.id.principal, "setMaxLines", if (look.twoLines) 2 else 1)
 
         val pill = isPill(line)
@@ -114,6 +176,7 @@ class WidgetRenderer(private val ctx: Context, private val iconOf: (App) -> Draw
         rv.setTextViewTextSize(R.id.detail, COMPLEX_UNIT_SP, look.detail)
 
         rv.setViewVisibility(R.id.barres, if (line.bars.isEmpty()) View.GONE else View.VISIBLE)
+        rv.setViewLayoutWidth(R.id.barres, bars, COMPLEX_UNIT_DIP)
         bar(rv, line.bars.getOrNull(0), R.id.barre1_texte, R.id.barre1)
         bar(rv, line.bars.getOrNull(1), R.id.barre2_texte, R.id.barre2)
         ctx.packageManager.getLaunchIntentForPackage(line.app.pkg)?.let {
@@ -167,6 +230,10 @@ class WidgetRenderer(private val ctx: Context, private val iconOf: (App) -> Draw
     companion object {
         private const val SAFETY = 2f
         private const val MAX_EXTRA = 18f
+        private const val MIN_BARS = 96f
+        private const val MAX_BARS = 150f
+        /** La date change seule à minuit : la place est prévue pour la plus longue. */
+        private const val LONGEST_DATE = "mer. 30 sept."
         private const val WHITE = 0xFFFFFFFF.toInt()
         private const val GREY = 0x99FFFFFF.toInt()
 

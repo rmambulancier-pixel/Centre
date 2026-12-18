@@ -13,8 +13,8 @@ android {
         applicationId = "fr.centre.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
     signingConfigs {
         if (keystore != null) create("centre") {
@@ -34,7 +34,7 @@ android {
     }
     // Tout chiffre ou nom de dossier publié par une source reste sur le téléphone : pas de métadonnées envoyées.
     dependenciesInfo { includeInApk = false; includeInBundle = false }
-    testOptions { unitTests.isIncludeAndroidResources = true; unitTests.all { it.systemProperty("centre.icones", System.getenv("CENTRE_ICONES") ?: "") } }
+    testOptions { unitTests.isIncludeAndroidResources = true; unitTests.all { it.systemProperty("centre.icones", System.getenv("CENTRE_ICONES") ?: ""); it.systemProperty("centre.police", System.getenv("CENTRE_POLICE") ?: "") } }
 }
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }

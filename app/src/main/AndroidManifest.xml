@@ -35,5 +35,14 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_centre_info" />
         </receiver>
+
+        <!-- Ouvert : les quatre sources préviennent Centre ; seule une relecture est possible. -->
+        <receiver
+            android:name=".SignalReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="fr.centre.app.action.REFRESH" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
