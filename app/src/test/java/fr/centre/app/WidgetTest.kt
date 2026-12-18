@@ -1,0 +1,135 @@
+package fr.centre.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
+import android.util.SizeF
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.TextView
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+
+/** Widget aux deux tailles de Mickaël, dessiné par le vrai code. Valeurs inventées. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "fr-w443dp-h986dp-390dpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class WidgetTest {
+    private val ctx: Context = RuntimeEnvironment.getApplication()
+    private val small = SizeF(402f, 338f)
+    private val large = SizeF(402f, 455f)
+
+    private fun renderer() = WidgetRenderer(ctx) { app ->
+        val f = File(System.getProperty("centre.icones").orEmpty(), "${app.name}.png")
+        if (f.isFile) BitmapDrawable(ctx.resources, BitmapFactory.decodeFile(f.path)) else ColorDrawable(WidgetRenderer.appColor(app))
+    }
+
+    private val hours = Line(App.MESHEURES, "Travail · 8h00 → 16h30", "Demain · Repos", Tone.ORANGE,
+        listOf(Bar("Sem.", "20h30 / 48h00", 43, Tone.GREEN), Bar("Quat.", "61h30 / 70h00", 88, Tone.ORANGE)))
+    private val usual = listOf(
+        hours,
+        Line(App.ETAL, "Ventes du mois : 95,00 € net", "Aucun colis à déposer · CA 120,00 €", Tone.GREEN),
+        Line(App.MONEYPILOT, "18 €/j sûr · 420 € dispo", "Bénéfice net du mois 57,5 %", Tone.GREEN),
+        Line(App.COFFRE, "Délai dans 6 jours", "J-6", Tone.ORANGE),
+    )
+    /** Le pire : titres sur deux lignes partout, lignes gardées d'une lecture précédente. */
+    private val worst = usual.map { it.copy(main = it.main + " et un titre bien trop long pour tenir sur une ligne", staleAt = 1_000_000) }
+    private val broken = App.entries.map { Line(it, Lines.UNREADABLE, "", Tone.DIM, muted = true) }
+
+    private fun view(lines: List<Line>, size: SizeF): Pair<View, Fit> {
+        val (rv, fits) = renderer().render(lines, listOf(size))
+        val d = ctx.resources.displayMetrics.density
+        val v = rv.apply(ctx, FrameLayout(ctx))
+        v.findViewById<android.widget.TextClock>(R.id.date).refreshTime()
+        assertTrue("date absente", v.findViewById<TextView>(R.id.date).text.isNotEmpty())
+        v.measure(View.MeasureSpec.makeMeasureSpec((size.width * d).toInt(), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec((size.height * d).toInt(), View.MeasureSpec.EXACTLY))
+        v.layout(0, 0, v.measuredWidth, v.measuredHeight)
+        return v to fits.single()
+    }
+
+    private fun whole(v: View, count: Int) {
+        val rows = v.findViewById<ViewGroup>(R.id.lignes)
+        assertEquals(count, rows.childCount)
+        assertTrue("haut coupé", v.findViewById<View>(R.id.entete).top >= 0)
+        assertTrue("bas coupé : ${rows.bottom} > ${v.height}", rows.bottom <= v.height)
+        (0 until count).forEach { assertTrue(rows.getChildAt(it).bottom <= rows.height) }
+    }
+
+    private fun save(v: View, name: String) {
+        val m = 40
+        val b = Bitmap.createBitmap(v.width + 2 * m, v.height + 2 * m, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        c.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, b.width.toFloat(), b.height.toFloat(), 0xFF050A14.toInt(), 0xFF2B4A75.toInt(), Shader.TileMode.CLAMP) })
+        c.translate(m.toFloat(), m.toFloat()); v.draw(c)
+        File("build/apercus").mkdirs()
+        File("build/apercus/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun `entier aux deux tailles, avec les noms, sans grand vide`() {
+        for ((size, name) in listOf(small to "5x3", large to "5x4")) {
+            val (v, fit) = view(usual, size)
+            println("$name $fit")
+            save(v, "widget-$name"); whole(v, 4)
+            assertTrue(fit.look.names)
+            val title = v.findViewById<ViewGroup>(R.id.lignes).getChildAt(0).findViewById<TextView>(R.id.principal)
+            assertEquals("titre de MesHeures", 1, title.lineCount)
+            val header = v.findViewById<TextView>(R.id.titre)
+            assertEquals("en-tête coupé", 0, header.layout.getEllipsisCount(0))
+            assertTrue("en-tête trop large", header.layout.getLineWidth(0) <= header.width)
+            val d = ctx.resources.displayMetrics.density
+            assertTrue("vide", v.findViewById<View>(R.id.entete).top / d <= 24)
+        }
+    }
+
+    @Test fun `entier dans les cas difficiles`() {
+        for ((size, name) in listOf(small to "5x3", large to "5x4")) {
+            view(worst, size).let { (v, f) -> println("pire $name $f"); save(v, "widget-$name-pire"); whole(v, 4) }
+            view(broken, size).let { (v, _) -> save(v, "widget-$name-illisible"); whole(v, 4) }
+            view(usual.dropLast(1), size).let { (v, _) -> save(v, "widget-$name-sans-coffre"); whole(v, 3) }
+        }
+    }
+
+    @Test fun `entier avec des textes agrandis de 30 pour cent`() {
+        RuntimeEnvironment.setFontScale(1.3f)
+        for (size in listOf(small, large)) view(usual, size).let { (v, f) -> println("130 % $f"); whole(v, 4) }
+    }
+
+    @Test fun `aucune application, message`() {
+        val (v, _) = view(emptyList(), small)
+        assertEquals(View.VISIBLE, v.findViewById<View>(R.id.vide).visibility)
+    }
+
+    @Test fun `pastille, couleur et heure de lecture`() {
+        assertTrue(WidgetRenderer.isPill(usual[3]))
+        assertFalse(WidgetRenderer.isPill(hours))
+        assertEquals("", WidgetRenderer.detail(usual[3], true).toString())
+        assertTrue(WidgetRenderer.detail(usual[3].copy(staleAt = 1_000_000), true).toString().startsWith("lu à "))
+        assertEquals("Sem. 20h30 / 48h", WidgetRenderer.barText(hours.bars[0]))
+    }
+
+    /** Une seule vue hors liste et Android refuse tout le widget (LECONS.md, 1). */
+    @Test fun `seulement des vues permises dans un widget`() {
+        val allowed = setOf("FrameLayout", "LinearLayout", "RelativeLayout", "GridLayout", "ImageView", "ProgressBar", "TextView", "TextClock")
+        val files = File("src/main/res/layout").listFiles()!!.filter { it.name.startsWith("widget_") }
+        assertEquals(2, files.size)
+        files.forEach { f ->
+            val all = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(f).getElementsByTagName("*")
+            (0 until all.length).map { all.item(it).nodeName }.forEach { assertTrue("${f.name} : $it", it in allowed) }
+        }
+    }
+}

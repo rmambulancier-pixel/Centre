@@ -2,6 +2,7 @@ package fr.centre.app
 
 import java.time.Instant
 import java.time.ZoneId
+import java.util.concurrent.Executors
 
 /** Résultat brut d'une lecture chez une source. */
 sealed interface Fetched {
@@ -46,14 +47,20 @@ class Sources(
     private val now: () -> Long = System::currentTimeMillis,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) {
-    fun readAll(): List<SourceState> = App.entries.map(::read)
+    /** Les quatre sources sont interrogées en même temps : une source lente ne retarde pas les autres. */
+    fun readAll(): List<SourceState> {
+        val pool = Executors.newFixedThreadPool(App.entries.size)
+        try {
+            val tasks = App.entries.map { app -> app to pool.submit<Fetched> { fetcher.fetch(app) } }
+            return tasks.map { (app, task) -> record(app, task.get()) }
+        } finally { pool.shutdown() }
+    }
 
     /**
-     * Relit une source. Une lecture ratée garde la dernière ligne lue le même jour et note la raison.
+     * Range le résultat d'une lecture. Une lecture ratée garde la dernière ligne lue le même jour et note la raison.
      * Au changement de jour, la ligne gardée est effacée : elle parlerait d'hier.
      */
-    fun read(app: App): SourceState {
-        val fetched = fetcher.fetch(app)
+    private fun record(app: App, fetched: Fetched): SourceState {
         val at = now()
         val old = store.get(app).let { if (it.doc != null && !sameDay(it.successAt, at)) it.copy(doc = null) else it }
         fun failed(reason: String, published: Boolean = true): SourceState {

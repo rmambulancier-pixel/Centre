@@ -15,19 +15,19 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.concurrent.Executors
 
 /** Écran unique de Centre : état de chaque source, dernière lecture, dernière erreur et sa raison. */
 class DiagnosticActivity : Activity() {
-    private val worker = Executors.newSingleThreadExecutor()
     private lateinit var cards: LinearLayout
     private lateinit var button: Button
+    private lateinit var status: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val page = column().apply { setPadding(dp(16), dp(16), dp(16), dp(24)) }
         page.addView(text("Centre", 26f, WHITE, bold = true))
-        page.addView(text("État des quatre sources", 15f, GREY))
+        status = text(SUBTITLE, 15f, GREY)
+        page.addView(status)
         button = Button(this).apply {
             id = R.id.relire
             text = RELOAD
@@ -50,34 +50,26 @@ class DiagnosticActivity : Activity() {
 
     override fun onResume() { super.onResume(); reload() }
 
-    override fun onDestroy() { worker.shutdown(); super.onDestroy() }
-
     private fun reload() {
         button.isEnabled = false
         button.text = "Lecture en cours…"
-        val ctx = applicationContext
-        worker.execute {
-            val fetcher = PhoneFetcher(ctx)
-            val states = Sources(fetcher, PrefsStore(ctx)).readAll()
-            val versions = App.entries.associateWith(fetcher::version)
-            val prints = App.entries.filter { it.cert == null }.associateWith { PhoneFetcher.fingerprint(ctx, it.pkg) }
-            runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
-                show(states, versions, prints)
-                button.isEnabled = true
-                button.text = RELOAD
-            }
+        Refresher.run(this) { result ->
+            if (isDestroyed) return@run
+            result.onSuccess { (states, fits) ->
+                val fetcher = PhoneFetcher(applicationContext)
+                show(states, App.entries.associateWith(fetcher::version), fits)
+            }.onFailure { status.text = "Relecture impossible : $it" }
+            button.isEnabled = true
+            button.text = RELOAD
         }
     }
 
-    internal fun show(states: List<SourceState>, versions: Map<App, String?>, prints: Map<App, String?>) {
+    internal fun show(states: List<SourceState>, versions: Map<App, String?>, fits: List<Fit>) {
+        status.text = SUBTITLE
         val lines = Lines.of(states).associateBy { it.app }
         cards.removeAllViews()
         states.forEach { s ->
-            val card = column().apply {
-                setPadding(dp(16), dp(14), dp(16), dp(14))
-                background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(0xFF1A2129.toInt()) }
-            }
+            val card = card()
             val (state, color) = stateOf(s)
             card.addView(text(s.app.label, 18f, WHITE, bold = true))
             card.addView(text(state, 15f, color), margins(top = 2))
@@ -92,10 +84,18 @@ class DiagnosticActivity : Activity() {
                 field(card, "Version installée", versions[s.app] ?: "inconnue")
                 field(card, "Dernière lecture réussie", moment(s.memo.successAt) ?: "jamais")
                 field(card, "Dernière erreur", moment(s.memo.failureAt)?.let { "$it\n${s.memo.failure}" } ?: "aucune")
-                prints[s.app]?.let { field(card, "Certificat constaté, pas encore vérifié", it, mono = true) }
             }
             cards.addView(card, margins(top = 12))
         }
+        val card = card()
+        card.addView(text("Widget", 18f, WHITE, bold = true))
+        if (fits.isEmpty()) card.addView(text("Non posé sur l'écran d'accueil", 15f, GREY), margins(top = 2))
+        fits.forEach {
+            field(card, "Taille annoncée", "%.0f × %.0f dp".format(Locale.FRANCE, it.size.width, it.size.height))
+            field(card, "Présentation", "${it.look.label}, contenu %.0f dp".format(Locale.FRANCE, it.needed) +
+                if (it.needed > it.size.height) ", trop haut pour cette taille" else "")
+        }
+        cards.addView(card, margins(top = 12))
     }
 
     private fun stateOf(s: SourceState): Pair<String, Int> = when {
@@ -109,6 +109,11 @@ class DiagnosticActivity : Activity() {
     private fun field(card: LinearLayout, label: String, value: String, mono: Boolean = false) {
         card.addView(text(label, 13f, GREY), margins(top = 10))
         card.addView(text(value, if (mono) 12f else 15f, WHITE, mono = mono).apply { setTextIsSelectable(true) })
+    }
+
+    private fun card() = column().apply {
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(0xFF1A2129.toInt()) }
     }
 
     private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -127,6 +132,7 @@ class DiagnosticActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val SUBTITLE = "État des quatre sources"
         private const val RELOAD = "Relire maintenant"
         private const val WHITE = 0xFFFFFFFF.toInt()
         private const val GREY = 0xFFA9B4C0.toInt()

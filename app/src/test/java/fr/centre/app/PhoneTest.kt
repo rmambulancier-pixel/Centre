@@ -27,10 +27,12 @@ import java.io.File
 
 /** Lecture par le vrai code Android, avec de fausses sources, et rendu de l'écran. Valeurs inventées. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "fr-w411dp-h914dp-420dpi")
+@Config(sdk = [36], qualifiers = "fr-w443dp-h986dp-390dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PhoneTest {
     private val ctx: Context = RuntimeEnvironment.getApplication()
+
+    private val signature = android.content.pm.Signature(byteArrayOf(1, 2, 3))
 
     private class Fake(val answer: () -> Cursor?) : ContentProvider() {
         override fun onCreate() = true
@@ -45,7 +47,10 @@ class PhoneTest {
 
     private fun install(app: App, owner: String = app.pkg, answer: (() -> Cursor?)?) {
         val pm = shadowOf(ctx.packageManager)
-        pm.installPackage(PackageInfo().apply { packageName = app.pkg; versionName = "1.0-test" })
+        pm.installPackage(PackageInfo().apply {
+            packageName = app.pkg; versionName = "1.0-test"
+            signingInfo = android.content.pm.SigningInfo().also { shadowOf(it).setSignatures(arrayOf(signature)) }
+        })
         if (answer == null) return
         if (owner != app.pkg) pm.installPackage(PackageInfo().apply { packageName = owner })
         val info = ProviderInfo().apply { authority = app.authority; packageName = owner; name = "$owner.P" }
@@ -54,7 +59,8 @@ class PhoneTest {
     }
 
     private fun row(json: String?, column: String = "json") = MatrixCursor(arrayOf(column)).apply { addRow(arrayOf(json)) }
-    private fun fetch(app: App, cert: String? = null, timeout: Long = 2_000) = PhoneFetcher(ctx, timeout) { cert }.fetch(app)
+    private fun fetch(app: App, cert: String? = null, timeout: Long = 2_000) =
+        PhoneFetcher(ctx, timeout) { cert ?: PhoneFetcher.fingerprint(ctx, it.pkg)!! }.fetch(app)
     private fun why(f: Fetched) = (f as Fetched.Failed).reason
 
     @Test fun `absente, sans fournisseur, lue`() {
@@ -74,12 +80,6 @@ class PhoneTest {
 
     @Test fun `bonne signature, lue`() {
         install(App.COFFRE) { row("{}") }
-        val signature = android.content.pm.Signature(byteArrayOf(1, 2, 3))
-        @Suppress("DEPRECATION")
-        shadowOf(ctx.packageManager).getInternalMutablePackageInfo(App.COFFRE.pkg).apply {
-            signatures = arrayOf(signature)
-            signingInfo = android.content.pm.SigningInfo().also { shadowOf(it).setSignatures(arrayOf(signature)) }
-        }
         val cert = java.security.MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()).joinToString("") { "%02X".format(it) }
         assertEquals(cert, PhoneFetcher.fingerprint(ctx, App.COFFRE.pkg))
         assertEquals(Fetched.Doc("{}"), fetch(App.COFFRE, cert))
@@ -96,7 +96,7 @@ class PhoneTest {
     }
 
     @Test fun `certificats connus bien formes`() {
-        App.entries.mapNotNull { it.cert }.forEach { assertTrue(it.matches(Regex("[0-9A-F]{64}"))) }
+        App.entries.map { it.cert }.forEach { assertTrue(it.matches(Regex("[0-9A-F]{64}"))) }
     }
 
     @Test fun `ecran de diagnostic, rendu en image`() {
@@ -111,7 +111,7 @@ class PhoneTest {
             SourceState(App.ETAL, true, false, null, false, Memo(failureAt = t, failure = "cette version ne publie pas de ligne")),
             SourceState(App.MONEYPILOT, true, true, null, false, Memo(failureAt = t, failure = "accès refusé par l'application")),
             ok(App.COFFRE, "Délai dans 4 jours", "J-4", stale = true),
-        ), App.entries.associateWith { "1.0-test" }, mapOf(App.MESHEURES to "AB".repeat(32)))
+        ), App.entries.associateWith { "1.0-test" }, listOf(Fit(android.util.SizeF(402f, 338f), Look.SERREE, 320f, 1f)))
         val all = texts(activity.window.decorView)
         listOf("Relecture ratée", "accès refusé", "ne publie pas encore", "lecture autorisée").forEach { w -> assertTrue(w, all.any { w in it }) }
         val v = activity.findViewById<View>(R.id.sources).parent as View
