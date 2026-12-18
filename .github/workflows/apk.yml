@@ -1,0 +1,26 @@
+# Lancé à la main seulement, pour économiser les minutes.
+name: APK signée
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21, cache: gradle }
+      - name: Tests et APK
+        env:
+          CENTRE_KEYSTORE: ${{ runner.temp }}/centre.jks
+          CENTRE_KEYSTORE_BASE64: ${{ secrets.CENTRE_KEYSTORE_BASE64 }}
+          CENTRE_KEYSTORE_PASSWORD: ${{ secrets.CENTRE_KEYSTORE_PASSWORD }}
+        run: |
+          printf %s "$CENTRE_KEYSTORE_BASE64" | base64 -d > "$CENTRE_KEYSTORE"
+          ./gradlew testDebugUnitTest assembleRelease
+          rm -f "$CENTRE_KEYSTORE"
+          sha256sum app/build/outputs/apk/release/app-release.apk | tee -a "$GITHUB_STEP_SUMMARY"
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: { name: centre-apk, path: app/build/outputs/apk/release/app-release.apk, retention-days: 7 }
