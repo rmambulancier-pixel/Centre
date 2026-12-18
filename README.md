@@ -6,7 +6,7 @@ permission, donc pas d'accès à internet. Aucun calcul, aucun chiffre inventé.
 
 ## État
 
-Version 0.1.0 : lecture des quatre sources et écran de diagnostic. Le widget arrive en 0.2, la relecture sur signal en 0.3.
+Version 0.2.0, en cours : widget aux tailles 5 × 3 et 5 × 4, en plus du diagnostic. La relecture sur signal arrive en 0.3.
 
 ## Code
 
@@ -14,6 +14,8 @@ Version 0.1.0 : lecture des quatre sources et écran de diagnostic. Le widget ar
 - `Sources.kt` : relecture, ligne du jour gardée si une lecture échoue, raison de l'échec.
 - `Lines.kt` : lignes à afficher.
 - `PhoneFetcher.kt` : vérification du paquet et du certificat, puis lecture.
+- `WidgetRenderer.kt` : dessin du widget, présentation choisie en mesurant le contenu.
+- `CentreWidget.kt` : widget et relecture.
 - `DiagnosticActivity.kt` : écran de diagnostic.
 
 ## Ce que Centre garde

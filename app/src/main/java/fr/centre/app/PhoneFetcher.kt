@@ -13,13 +13,13 @@ import java.util.concurrent.TimeoutException
 
 /**
  * Lecture sur le téléphone : content://<paquet>.resume/ligne, une ligne, colonne « json ».
- * Avant de lire, le fournisseur doit appartenir au paquet attendu et, quand son certificat est connu, l'application doit
- * être signée par lui. Le certificat de MesHeures n'est pas encore connu : seul son paquet est vérifié.
+ * Avant de lire, le fournisseur doit appartenir au paquet attendu et l'application doit être signée
+ * par le certificat attendu.
  */
 class PhoneFetcher(
     private val ctx: Context,
-    private val timeoutMs: Long = 8_000,
-    private val certOf: (App) -> String? = App::cert,
+    private val timeoutMs: Long = 6_000,
+    private val certOf: (App) -> String = App::cert,
 ) : Fetcher {
     /** Aucune panne imprévue ne doit faire tomber Centre : elle devient une raison affichée. */
     override fun fetch(app: App): Fetched = try { read(app) } catch (e: Exception) { Fetched.Failed(describe(e)) }
@@ -28,8 +28,7 @@ class PhoneFetcher(
         if (version(app) == null) return Fetched.NotInstalled
         val owner = owner(app) ?: return Fetched.NoProvider
         if (owner != app.pkg) return Fetched.Failed("fournisseur tenu par un autre paquet ($owner)")
-        val cert = certOf(app)
-        if (cert != null && fingerprint(ctx, app.pkg) != cert) return Fetched.Failed("signature inattendue")
+        if (fingerprint(ctx, app.pkg) != certOf(app)) return Fetched.Failed("signature inattendue")
         // La requête part dans un fil à part : une source bloquée ne doit pas bloquer les trois autres.
         val task = pool.submit<Fetched> { query(app) }
         return try {

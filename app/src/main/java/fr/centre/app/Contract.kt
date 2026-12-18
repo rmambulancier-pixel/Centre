@@ -2,9 +2,9 @@ package fr.centre.app
 
 import org.json.JSONObject
 
-/** Les quatre sources, dans l'ordre d'affichage. [cert] : SHA-256 du certificat de signature, null s'il n'est pas connu. */
-enum class App(val label: String, val pkg: String, val cert: String?) {
-    MESHEURES("MesHeures", "com.mesheures.app", null),
+/** Les quatre sources, dans l'ordre d'affichage. [cert] : SHA-256 du certificat de signature. */
+enum class App(val label: String, val pkg: String, val cert: String) {
+    MESHEURES("MesHeures", "com.mesheures.app", "8DA22D7BACBE5D2E71380E22A04E01EB8CF5488A890AAD66E6C400D8E4AA7AEA"),
     ETAL("Étal", "fr.vintedassistant.mobile", "2D2CCBDE97AEA0B61FBAB26C09CAFAA6878E9581A0FD1F90FA58382C625517D2"),
     MONEYPILOT("MoneyPilot", "app.moneypilot", "C83F229DDEF599144FF4DB1AE285BA8E0115216FDC8463EDDB970EB021AD0CC0"),
     COFFRE("Coffre", "fr.coffre.app", "2C43DE4BA441EBEF96C6F1A0510B83CB6B49C9B6E06A696D179991DB99402A9F");
