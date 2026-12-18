@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Centre : aucune permission, donc pas d'accès à internet. -->
+<!-- Centre : pas d'accès à internet. Seule permission : l'alarme précise, accordée à l'installation. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+
     <queries>
         <package android:name="com.mesheures.app" />
         <package android:name="fr.vintedassistant.mobile" />

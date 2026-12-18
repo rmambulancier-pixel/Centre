@@ -61,12 +61,22 @@ class FreshnessTest {
         assertEquals(60_000L, Refresher.gap(5))
     }
 
-    @Test fun `alarme sans reveil du telephone, puis annulee`() {
+    @Test fun `alarme precise, sans reveil du telephone, puis annulee`() {
+        org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(true)
         val alarms = shadowOf(ctx.getSystemService(AlarmManager::class.java))
         Alarm.next(ctx); Alarm.next(ctx)
-        assertEquals(AlarmManager.ELAPSED_REALTIME, @Suppress("DEPRECATION") alarms.scheduledAlarms.single().type)
+        val alarm = alarms.scheduledAlarms.single()
+        assertEquals(AlarmManager.ELAPSED_REALTIME, alarm.type)
+        assertEquals("précise", 0L, alarm.windowLengthMs)
         Alarm.cancel(ctx)
         assertTrue(alarms.scheduledAlarms.isEmpty())
+    }
+
+    @Test fun `autorisation refusee, alarme ordinaire plutot qu'une panne`() {
+        org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        Alarm.next(ctx)
+        assertEquals(1, shadowOf(ctx.getSystemService(AlarmManager::class.java)).scheduledAlarms.size)
+        assertFalse(Alarm.exact(ctx))
     }
 
     @Test fun `signal recu par le recepteur declare`() {

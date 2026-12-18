@@ -67,15 +67,22 @@ class SignalReceiver : BroadcastReceiver() {
 
 /**
  * Filet de sécurité quand aucun signal n'arrive. L'alarme ne réveille pas le téléphone : écran éteint, elle attend, puis
- * part quand il se rallume. Elle est reposée après chaque relecture, et seulement si un widget est posé.
+ * part quand il se rallume. Elle est précise : une alarme ordinaire peut partir jusqu'à une heure après l'heure demandée,
+ * même écran allumé (constaté en 0.3.0). Elle est reposée après chaque relecture, et seulement si un widget est posé.
  */
 object Alarm {
     const val ACTION = "fr.centre.app.action.ALARME"
     const val DELAY_MS = 5 * 60_000L
 
-    fun next(ctx: Context) = manager(ctx).set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + DELAY_MS, intent(ctx))
+    fun next(ctx: Context) {
+        val at = SystemClock.elapsedRealtime() + DELAY_MS
+        if (exact(ctx)) manager(ctx).setExact(AlarmManager.ELAPSED_REALTIME, at, intent(ctx))
+        else manager(ctx).set(AlarmManager.ELAPSED_REALTIME, at, intent(ctx))
+    }
 
     fun cancel(ctx: Context) = manager(ctx).cancel(intent(ctx))
+
+    fun exact(ctx: Context) = manager(ctx).canScheduleExactAlarms()
 
     private fun manager(ctx: Context) = ctx.getSystemService(AlarmManager::class.java)
 
@@ -110,13 +117,15 @@ object Refresher {
 
     private fun read(ctx: Context, causes: List<Cause>, finished: (Outcome) -> Unit) {
         worker.execute {
+            // Heure du début : celle qui dit avec quel retard la demande est servie.
+            val at = System.currentTimeMillis()
             val store = PrefsStore(ctx)
             val states = runCatching {
                 val before = App.entries.associateWith { store.get(it).doc?.let { d -> line(it, d) } }
                 Sources(PhoneFetcher(ctx), store).readAll().also { after ->
                     val changed = after.filter { s -> s.memo.doc?.let { line(s.app, it) } != before[s.app] }.map { it.app }
                     if (changed.isNotEmpty()) uselessSignals = 0 else if (Cause.SIGNAL in causes) uselessSignals++
-                    Journal(ctx).add(Entry(System.currentTimeMillis(), causes, changed))
+                    Journal(ctx).add(Entry(at, causes, changed))
                 }
             }
             main.post { finished(states.mapCatching { it to draw(ctx, it) }) }

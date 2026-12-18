@@ -1,12 +1,12 @@
 # Centre
 
 Application Android (`fr.centre.app`) du widget « Centre de commandement » : une ligne par application, dans l'ordre
-MesHeures, Étal, MoneyPilot, Coffre. Centre lit en local la ligne que chaque application publie et l'affiche. Aucune
-permission, donc pas d'accès à internet. Aucun calcul, aucun chiffre inventé.
+MesHeures, Étal, MoneyPilot, Coffre. Centre lit en local la ligne que chaque application publie et l'affiche. Pas
+d'accès à internet ; seule permission, l'alarme précise. Aucun calcul, aucun chiffre inventé.
 
 ## État
 
-Version 0.3.0 : widget à 5 × 3 et 5 × 4, diagnostic, relecture sur signal et par alarme sans réveil.
+Version 0.3.1 : widget à 5 × 3 et 5 × 4, diagnostic, relecture sur signal et par alarme sans réveil.
 
 ## Code
 
@@ -28,7 +28,7 @@ et la raison du dernier échec. Plus l'heure et la cause des douze dernières re
 ## Fraîcheur
 
 1. Une source envoie `fr.centre.app.action.REFRESH` au paquet `fr.centre.app` quand sa ligne change.
-2. Alarme toutes les 5 minutes environ, sans réveiller le téléphone : écran éteint, elle attend le rallumage.
+2. Alarme précise toutes les 5 minutes, sans réveiller le téléphone : écran éteint, elle attend le rallumage.
 3. Rythme d'Android, 30 minutes.
 
 ## Compiler et signer

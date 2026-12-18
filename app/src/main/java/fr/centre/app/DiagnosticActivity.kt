@@ -99,6 +99,8 @@ class DiagnosticActivity : Activity() {
 
         val log = card()
         log.addView(text("Dernières relectures", 18f, WHITE, bold = true))
+        log.addView(text(if (Alarm.exact(this)) "Alarme précise, toutes les 5 minutes" else "Alarme imprécise : autorisation refusée",
+            15f, if (Alarm.exact(this)) GREEN else ORANGE), margins(top = 2))
         journal.forEach { e ->
             field(log, "${moment(e.at, seconds = true)}, ${e.causes.joinToString(" et ") { it.label }}",
                 if (e.changed.isEmpty()) "rien de nouveau" else "nouveau : " + e.changed.joinToString { it.label })
