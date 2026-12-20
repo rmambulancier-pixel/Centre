@@ -81,6 +81,7 @@ class DiagnosticActivity : Activity() {
                 else -> "aucune, rien à signaler"
             })
             if (s.installed) {
+                s.reading?.rejected?.takeIf { it.isNotEmpty() }?.let { field(card, "Barres écartées", it.joinToString("\n")) }
                 field(card, "Version installée", versions[s.app] ?: "inconnue")
                 field(card, "Dernière lecture réussie", moment(s.memo.successAt) ?: "jamais")
                 field(card, "Dernière erreur", moment(s.memo.failureAt)?.let { "$it\n${s.memo.failure}" } ?: "aucune")

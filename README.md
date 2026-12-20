@@ -6,7 +6,7 @@ d'accès à internet ; seule permission, l'alarme précise. Aucun calcul, aucun 
 
 ## État
 
-Version 0.3.1 : widget à 5 × 3 et 5 × 4, diagnostic, relecture sur signal et par alarme sans réveil.
+Version 0.3.2 : widget à 5 × 3 et 5 × 4, diagnostic, relecture sur signal et par alarme sans réveil.
 
 ## Code
 

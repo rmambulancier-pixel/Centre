@@ -92,7 +92,21 @@ class PhoneTest {
         assertEquals("colonne json absente", on { row("x", "autre") })
         assertTrue(on { throw SecurityException("lecteur refusé") }.startsWith("accès refusé"))
         assertTrue(on { throw IllegalStateException("coffre verrouillé") }.contains("coffre verrouillé"))
-        assertEquals("aucune réponse en 1 secondes", on { Thread.sleep(5_000); null })
+        assertEquals("aucune réponse en 2 essais de 1 secondes", on { Thread.sleep(5_000); null })
+    }
+
+    @Test fun `premiere reponse trop lente, second essai lu`() {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        install(App.COFFRE) { if (calls.incrementAndGet() == 1) Thread.sleep(5_000); row("{}") }
+        assertEquals(Fetched.Doc("{}"), fetch(App.COFFRE, timeout = 1_000))
+        assertEquals(2, calls.get())
+    }
+
+    @Test fun `refus, pas de second essai`() {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        install(App.COFFRE) { calls.incrementAndGet(); throw SecurityException("non") }
+        fetch(App.COFFRE)
+        assertEquals(1, calls.get())
     }
 
     @Test fun `certificats connus bien formes`() {

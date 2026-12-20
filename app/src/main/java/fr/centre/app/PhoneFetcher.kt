@@ -18,7 +18,7 @@ import java.util.concurrent.TimeoutException
  */
 class PhoneFetcher(
     private val ctx: Context,
-    private val timeoutMs: Long = 6_000,
+    private val timeoutMs: Long = 4_000,
     private val certOf: (App) -> String = App::cert,
 ) : Fetcher {
     /** Aucune panne imprévue ne doit faire tomber Centre : elle devient une raison affichée. */
@@ -30,12 +30,18 @@ class PhoneFetcher(
         if (owner != app.pkg) return Fetched.Failed("fournisseur tenu par un autre paquet ($owner)")
         if (fingerprint(ctx, app.pkg) != certOf(app)) return Fetched.Failed("signature inattendue")
         // La requête part dans un fil à part : une source bloquée ne doit pas bloquer les trois autres.
+        // Une application fermée peut être longue à démarrer : le premier essai la réveille, le second la lit.
+        return attempt(app) ?: attempt(app) ?: Fetched.Failed("aucune réponse en 2 essais de ${timeoutMs / 1000} secondes")
+    }
+
+    /** Un essai, null si l'application n'a pas répondu à temps. */
+    private fun attempt(app: App): Fetched? {
         val task = pool.submit<Fetched> { query(app) }
         return try {
             task.get(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
             task.cancel(true)
-            Fetched.Failed("aucune réponse en ${timeoutMs / 1000} secondes")
+            null
         } catch (e: ExecutionException) {
             Fetched.Failed(describe(e.cause ?: e))
         }
