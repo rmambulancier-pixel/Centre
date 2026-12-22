@@ -39,7 +39,14 @@ data class SourceState(
     val reading: Reading?,
     val stale: Boolean,
     val memo: Memo,
-)
+) {
+    /** Ce que Centre reproche à cette source à la dernière relecture : lecture ratée, sinon écarts au contrat. */
+    val faults: List<String> get() = when {
+        !installed -> emptyList()
+        stale || reading == null -> listOf(memo.failure)
+        else -> reading.faults
+    }
+}
 
 class Sources(
     private val fetcher: Fetcher,
@@ -47,6 +54,16 @@ class Sources(
     private val now: () -> Long = System::currentTimeMillis,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) {
+    /** Lignes gardées d'avant la relecture, pour savoir ce qui change. */
+    fun remembered(): List<SourceState> = App.entries.map { app ->
+        val memo = today(store.get(app))
+        val reading = memo.doc?.let { (Contract.parse(app, it, now()) as? Parsed.Ok)?.reading }
+        SourceState(app, installed = reading != null, published = true, reading, stale = false, memo)
+    }
+
+    /** Au changement de jour, la ligne gardée est effacée : elle parlerait d'hier. */
+    private fun today(memo: Memo) = if (memo.doc != null && !sameDay(memo.successAt, now())) memo.copy(doc = null) else memo
+
     /** Les quatre sources sont interrogées en même temps : une source lente ne retarde pas les autres. */
     fun readAll(): List<SourceState> {
         val pool = Executors.newFixedThreadPool(App.entries.size)
@@ -58,15 +75,14 @@ class Sources(
 
     /**
      * Range le résultat d'une lecture. Une lecture ratée garde la dernière ligne lue le même jour et note la raison.
-     * Au changement de jour, la ligne gardée est effacée : elle parlerait d'hier.
      */
     private fun record(app: App, fetched: Fetched): SourceState {
         val at = now()
-        val old = store.get(app).let { if (it.doc != null && !sameDay(it.successAt, at)) it.copy(doc = null) else it }
+        val old = today(store.get(app))
         fun failed(reason: String, published: Boolean = true): SourceState {
             val memo = old.copy(failureAt = at, failure = reason)
             store.put(app, memo)
-            val kept = memo.doc?.let { (Contract.parse(app, it) as? Parsed.Ok)?.reading }
+            val kept = memo.doc?.let { (Contract.parse(app, it, at) as? Parsed.Ok)?.reading }
             return SourceState(app, true, published, kept, kept != null, memo)
         }
         return when (fetched) {
@@ -76,10 +92,10 @@ class Sources(
             }
             Fetched.NoProvider -> failed("cette version ne publie pas de ligne", published = false)
             is Fetched.Failed -> failed(fetched.reason)
-            is Fetched.Doc -> when (val p = Contract.parse(app, fetched.json)) {
+            is Fetched.Doc -> when (val p = Contract.parse(app, fetched.json, at)) {
                 is Parsed.Bad -> failed(p.reason)
                 // Le dernier échec reste noté : il aide à comprendre une panne passagère.
-                is Parsed.Ok -> old.copy(doc = fetched.json, successAt = at).let {
+                is Parsed.Ok -> old.copy(doc = Contract.forMemory(fetched.json), successAt = at).let {
                     store.put(app, it)
                     SourceState(app, true, true, p.reading, false, it)
                 }
