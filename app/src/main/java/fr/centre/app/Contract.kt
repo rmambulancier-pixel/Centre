@@ -26,6 +26,8 @@ data class Reading(
     val bars: List<Bar>,
     /** Bénéfice net du mois, publié par Étal seulement, affiché sur la ligne MoneyPilot. */
     val profit: Profit?,
+    /** Barres publiées mais non affichées, avec la raison, pour le diagnostic. */
+    val rejected: List<String> = emptyList(),
 )
 
 sealed interface Parsed {
@@ -50,17 +52,21 @@ object Contract {
         val main = text(o, "principal")
         if (main.isEmpty() && app != App.COFFRE) return Parsed.Bad("ligne publiée vide")
         val array = o.optJSONArray("barres")
+        val rejected = mutableListOf<String>()
         val bars = (0 until (array?.length() ?: 0)).mapNotNull { i ->
             array!!.optJSONObject(i)?.let { b ->
                 val p = b.optInt("pourcent", -1)
                 // Sans pourcentage valable, pas de barre : rien n'est deviné.
-                if (p < 0) null else Bar(text(b, "libelle"), text(b, "valeur"), p.coerceAtMost(100), tone(b.optString("ton")))
+                if (p < 0) {
+                    rejected += "${text(b, "libelle").ifEmpty { "sans nom" }} : pourcentage absent ou invalide"
+                    null
+                } else Bar(text(b, "libelle"), text(b, "valeur"), p.coerceAtMost(100), tone(b.optString("ton")))
             }
         }.take(2)
         val profit = if (app != App.ETAL) null else o.optJSONObject("benefice")?.let { b ->
             text(b, "texte").takeIf { it.isNotEmpty() }?.let { Profit(it, tone(b.optString("ton"))) }
         }
-        return Parsed.Ok(Reading(main, text(o, "statut"), tone(o.optString("ton")), bars, profit))
+        return Parsed.Ok(Reading(main, text(o, "statut"), tone(o.optString("ton")), bars, profit, rejected))
     }
 
     private fun text(o: JSONObject, key: String) = if (o.isNull(key)) "" else o.optString(key).trim()

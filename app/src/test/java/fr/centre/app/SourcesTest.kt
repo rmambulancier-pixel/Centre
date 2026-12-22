@@ -97,6 +97,8 @@ class SourcesTest {
         val bars = ""","barres":[{"libelle":"Sem.","valeur":"a"},{"libelle":"B","valeur":"b","pourcent":140,"ton":"rouge"},
             {"libelle":"C","valeur":"c","pourcent":5},{"libelle":"D","valeur":"d","pourcent":6}]"""
         answers[App.MESHEURES] = doc("Travail", more = bars)
+        val rejected = (Contract.parse(App.MESHEURES, (answers.getValue(App.MESHEURES) as Fetched.Doc).json) as Parsed.Ok).reading.rejected
+        assertEquals(listOf("Sem. : pourcentage absent ou invalide"), rejected)
         assertEquals(listOf(Bar("B", "b", 100, Tone.RED), Bar("C", "c", 5, Tone.NORMAL)), lines().single().bars)
     }
 

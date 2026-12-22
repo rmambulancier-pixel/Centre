@@ -132,6 +132,24 @@ class WidgetTest {
         for (size in listOf(small, large)) view(usual, size).let { (v, _) -> whole(v, 4); uncut(v) }
     }
 
+    @Test fun `toucher une ligne ouvre son application, l'en-tete ouvre Centre`() {
+        val pm = org.robolectric.Shadows.shadowOf(ctx.packageManager)
+        App.entries.forEach { app ->
+            val name = android.content.ComponentName(app.pkg, "${app.pkg}.Main")
+            pm.addActivityIfNotPresent(name)
+            pm.addIntentFilterForActivity(name, android.content.IntentFilter(android.content.Intent.ACTION_MAIN).apply { addCategory(android.content.Intent.CATEGORY_LAUNCHER) })
+        }
+        val (v, _) = view(usual, small)
+        val started = org.robolectric.Shadows.shadowOf(ctx as android.app.Application)
+        val rows = v.findViewById<ViewGroup>(R.id.lignes)
+        App.entries.forEachIndexed { i, app ->
+            rows.getChildAt(i).performClick()
+            assertEquals(app.pkg, started.nextStartedActivity.component!!.packageName)
+        }
+        v.findViewById<View>(R.id.entete).performClick()
+        assertEquals(DiagnosticActivity::class.java.name, started.nextStartedActivity.component!!.className)
+    }
+
     @Test fun `aucune application, message`() {
         val (v, _) = view(emptyList(), small)
         assertEquals(View.VISIBLE, v.findViewById<View>(R.id.vide).visibility)
