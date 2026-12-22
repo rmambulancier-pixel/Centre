@@ -53,18 +53,18 @@ class DiagnosticActivity : Activity() {
     private fun reload() {
         button.isEnabled = false
         button.text = "Lecture en cours…"
-        Refresher.run(this) { result ->
-            if (isDestroyed) return@run
+        Refresher.request(this, Cause.MAIN) { result ->
+            if (isDestroyed) return@request
             result.onSuccess { (states, fits) ->
                 val fetcher = PhoneFetcher(applicationContext)
-                show(states, App.entries.associateWith(fetcher::version), fits)
+                show(states, App.entries.associateWith(fetcher::version), fits, Journal(this).entries())
             }.onFailure { status.text = "Relecture impossible : $it" }
             button.isEnabled = true
             button.text = RELOAD
         }
     }
 
-    internal fun show(states: List<SourceState>, versions: Map<App, String?>, fits: List<Fit>) {
+    internal fun show(states: List<SourceState>, versions: Map<App, String?>, fits: List<Fit>, journal: List<Entry>) {
         status.text = SUBTITLE
         val lines = Lines.of(states).associateBy { it.app }
         cards.removeAllViews()
@@ -96,6 +96,16 @@ class DiagnosticActivity : Activity() {
                 if (it.needed > it.size.height) ", trop haut pour cette taille" else "")
         }
         cards.addView(card, margins(top = 12))
+
+        val log = card()
+        log.addView(text("Dernières relectures", 18f, WHITE, bold = true))
+        log.addView(text(if (Alarm.exact(this)) "Alarme précise, toutes les 5 minutes" else "Alarme imprécise : autorisation refusée",
+            15f, if (Alarm.exact(this)) GREEN else ORANGE), margins(top = 2))
+        journal.forEach { e ->
+            field(log, "${moment(e.at, seconds = true)}, ${e.causes.joinToString(" et ") { it.label }}",
+                if (e.changed.isEmpty()) "rien de nouveau" else "nouveau : " + e.changed.joinToString { it.label })
+        }
+        cards.addView(log, margins(top = 12))
     }
 
     private fun stateOf(s: SourceState): Pair<String, Int> = when {
@@ -141,14 +151,14 @@ class DiagnosticActivity : Activity() {
         private const val RED = 0xFFF2647A.toInt()
 
         private fun local(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
-        private fun clock(ms: Long): String = DateTimeFormatter.ofPattern("HH'h'mm").format(local(ms))
+        private fun clock(ms: Long, seconds: Boolean = false): String = DateTimeFormatter.ofPattern(if (seconds) "HH'h'mm'min'ss" else "HH'h'mm").format(local(ms))
 
         /** « aujourd'hui à 18h02 », « le 17 décembre à 18h02 », null si jamais. */
-        internal fun moment(ms: Long, today: LocalDate = LocalDate.now()): String? {
+        internal fun moment(ms: Long, today: LocalDate = LocalDate.now(), seconds: Boolean = false): String? {
             if (ms <= 0) return null
             val day = local(ms).toLocalDate()
             val name = if (day == today) "aujourd'hui" else "le " + DateTimeFormatter.ofPattern("d MMMM", Locale.FRANCE).format(day)
-            return "$name à ${clock(ms)}"
+            return "$name à ${clock(ms, seconds)}"
         }
     }
 }

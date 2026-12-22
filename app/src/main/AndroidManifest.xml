@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Centre : aucune permission, donc pas d'accès à internet. -->
+<!-- Centre : pas d'accès à internet. Seule permission : l'alarme précise, accordée à l'installation. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+
     <queries>
         <package android:name="com.mesheures.app" />
         <package android:name="fr.vintedassistant.mobile" />
@@ -34,6 +37,15 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_centre_info" />
+        </receiver>
+
+        <!-- Ouvert : les quatre sources préviennent Centre ; seule une relecture est possible. -->
+        <receiver
+            android:name=".SignalReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="fr.centre.app.action.REFRESH" />
+            </intent-filter>
         </receiver>
     </application>
 </manifest>
