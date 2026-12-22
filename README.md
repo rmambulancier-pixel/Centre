@@ -6,11 +6,12 @@ d'accès à internet ; seule permission, l'alarme précise. Aucun calcul, aucun 
 
 ## État
 
-Version 0.4.1 : widget à 5 × 3 et 5 × 4, diagnostic, relecture sur signal et par alarme sans réveil, mesures sur 7 jours.
+Version 0.5.0 : widget à 5 × 3 et 5 × 4, relecture sur signal et par alarme sans réveil, y compris en économie de batterie,
+contrôle automatique des quatre sources, précisions publiées par les sources, mesures sur 7 jours.
 
 ## Code
 
-- `Contract.kt` : les sources et le format publié (version 1).
+- `Contract.kt` : les sources, le format publié (version 1) et les contrôles de ce format.
 - `Sources.kt` : relecture, ligne du jour gardée si une lecture échoue, raison de l'échec.
 - `Lines.kt` : lignes à afficher.
 - `PhoneFetcher.kt` : vérification du paquet et du certificat, puis lecture.
@@ -18,18 +19,27 @@ Version 0.4.1 : widget à 5 × 3 et 5 × 4, diagnostic, relecture sur signal et 
 - `CentreWidget.kt` : widget, signal des sources, alarme et relecture.
 - `Coalescer.kt` : demandes regroupées, aucune perdue.
 - `Journal.kt` : les douze dernières relectures, sans valeur lue.
-- `Stats.kt` : compteurs sur 7 jours, retard des alarmes.
-- `DiagnosticActivity.kt` : écran de diagnostic.
+- `FaultLog.kt` : anomalies des sources, avec leur version, leur début et leur fin.
+- `Stats.kt` : compteurs sur 7 jours, âge du widget à l'ouverture de Centre.
+- `DiagnosticActivity.kt` : écran de Centre.
 
 ## Ce que Centre garde
 
-Par source : la dernière ligne lue, effacée à la première relecture du lendemain, l'heure de la dernière réussite, l'heure
-et la raison du dernier échec. Plus l'heure et la cause des douze dernières relectures, et des compteurs par jour sur 7 jours (nombres seulement). Stockage privé, exclu des sauvegardes et des transferts.
+Par source : la dernière ligne lue, sans ses précisions, effacée à la première relecture du lendemain ; l'heure de la
+dernière réussite ; l'heure et la raison du dernier échec. En plus, sans aucune valeur lue : les douze dernières relectures,
+les anomalies et les compteurs des 7 derniers jours. Stockage privé, exclu des sauvegardes et des transferts.
+
+## Contrôles
+
+À chaque relecture, Centre signale : lecture ratée, barres absentes pour MesHeures, pourcentage absent ou différent de la
+valeur écrite, date des données illisible ou future, précision incomplète. L'en-tête du widget montre l'heure de lecture,
+ou le nombre d'anomalies s'il y en a.
 
 ## Fraîcheur
 
 1. Une source envoie `fr.centre.app.action.REFRESH` au paquet `fr.centre.app` quand sa ligne change.
-2. Alarme précise toutes les 5 minutes, sans réveiller le téléphone : écran éteint, elle attend le rallumage.
+2. Alarme précise toutes les 5 minutes, sans réveiller le téléphone : écran éteint, elle attend le rallumage. Elle est admise
+   en économie de batterie (`setExactAndAllowWhileIdle`) : une alarme précise ordinaire y reste bloquée.
 3. Rythme d'Android, 30 minutes.
 
 ## Compiler et signer

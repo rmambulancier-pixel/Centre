@@ -11,14 +11,17 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.SizeF
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.Executors
 
 class CentreWidget : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Alarm.ACTION) {
-            Stats(context).settle()
+            Stats(context).alarm(Alarm.saver(context))
             refresh(context, Cause.ALARME)
         } else super.onReceive(context, intent)
     }
@@ -70,28 +73,26 @@ class SignalReceiver : BroadcastReceiver() {
 
 /**
  * Filet de sécurité quand aucun signal n'arrive. L'alarme ne réveille pas le téléphone : écran éteint, elle attend, puis
- * part quand il se rallume. Elle est précise : une alarme ordinaire peut partir jusqu'à une heure après l'heure demandée,
- * même écran allumé (constaté en 0.3.0). Elle est reposée après chaque relecture, et seulement si un widget est posé.
+ * part quand il se rallume. Elle est précise : une alarme ordinaire peut partir une heure après l'heure demandée (constaté
+ * en 0.3.0). Elle est admise en veille : sinon l'économiseur de batterie la bloque sans limite, jusqu'à ce que Centre soit
+ * ouvert (constaté en 0.4.1). Reposée après chaque relecture, et seulement si un widget est posé.
  */
 object Alarm {
     const val ACTION = "fr.centre.app.action.ALARME"
     const val DELAY_MS = 5 * 60_000L
 
     fun next(ctx: Context) {
-        val stats = Stats(ctx)
-        stats.settle()
         val at = SystemClock.elapsedRealtime() + DELAY_MS
-        stats.armed(DELAY_MS)
-        if (exact(ctx)) manager(ctx).setExact(AlarmManager.ELAPSED_REALTIME, at, intent(ctx))
-        else manager(ctx).set(AlarmManager.ELAPSED_REALTIME, at, intent(ctx))
+        if (exact(ctx)) manager(ctx).setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME, at, intent(ctx))
+        else manager(ctx).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME, at, intent(ctx))
     }
 
-    fun cancel(ctx: Context) {
-        Stats(ctx).forget()
-        manager(ctx).cancel(intent(ctx))
-    }
+    fun cancel(ctx: Context) = manager(ctx).cancel(intent(ctx))
 
     fun exact(ctx: Context) = manager(ctx).canScheduleExactAlarms()
+
+    /** Économiseur de batterie actif. */
+    fun saver(ctx: Context) = ctx.getSystemService(PowerManager::class.java).isPowerSaveMode
 
     private fun manager(ctx: Context) = ctx.getSystemService(AlarmManager::class.java)
 
@@ -110,7 +111,15 @@ object Refresher {
      */
     internal fun gap(uselessSignals: Int) = if (uselessSignals < 5) 2_000L else 60_000L
 
+    /** Signaux de suite sans rien de nouveau à l'écran. Une pause de 5 minutes remet à zéro : ce n'était pas une boucle. */
+    internal fun useless(count: Int, signal: Boolean, news: Boolean, sinceLastSignal: Long) = when {
+        news || sinceLastSignal > 5 * 60_000 -> 0
+        signal -> count + 1
+        else -> count
+    }
+
     @Volatile private var uselessSignals = 0
+    private var lastSignal = 0L
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var queue: Coalescer<Outcome>? = null
@@ -128,32 +137,36 @@ object Refresher {
         worker.execute {
             // Heure du début : celle qui dit avec quel retard la demande est servie.
             val at = System.currentTimeMillis()
-            val store = PrefsStore(ctx)
             val states = runCatching {
-                val before = App.entries.associateWith { store.get(it).doc?.let { d -> line(it, d) } }
-                Sources(PhoneFetcher(ctx), store).readAll().also { after ->
-                    val changed = after.filter { s -> s.memo.doc?.let { line(s.app, it) } != before[s.app] }.map { it.app }
-                    if (changed.isNotEmpty()) uselessSignals = 0 else if (Cause.SIGNAL in causes) uselessSignals++
-                    val fields = after.filter { it.app in changed }.associate { s ->
-                        s.app to differences(before[s.app], s.memo.doc?.let { line(s.app, it) })
-                    }
-                    Journal(ctx).add(Entry(at, causes, changed, fields))
-                    Stats(ctx).read(causes, after)
-                }
+                val fetcher = PhoneFetcher(ctx)
+                val sources = Sources(fetcher, PrefsStore(ctx))
+                val before = Lines.of(sources.remembered()).associateBy { it.app }
+                sources.readAll().also { after -> note(ctx, at, causes, before, after, fetcher) }
             }
             main.post { finished(states.mapCatching { it to draw(ctx, it) }) }
         }
     }
 
-    /** Contenu affichable, sans l'heure de publication : elle change à chaque lecture. */
-    private fun line(app: App, doc: String): Reading? = (Contract.parse(app, doc) as? Parsed.Ok)?.reading
+    /** Tient les journaux : ce qui a changé à l'écran, l'âge du widget, les anomalies. */
+    private fun note(ctx: Context, at: Long, causes: List<Cause>, before: Map<App, Line>, after: List<SourceState>, fetcher: PhoneFetcher) {
+        val lines = Lines.of(after).associateBy { it.app }
+        val fields = App.entries.associateWith { differences(before[it], lines[it]) }.filterValues { it.isNotEmpty() }
+        val signal = Cause.SIGNAL in causes
+        uselessSignals = useless(uselessSignals, signal, fields.isNotEmpty(), at - lastSignal)
+        if (signal) lastSignal = at
+        val journal = Journal(ctx)
+        Stats(ctx).read(causes, after, previous = journal.entries().firstOrNull()?.at)
+        journal.add(Entry(at, causes, fields.keys.toList(), fields))
+        FaultLog(ctx).record(at, after.associate { it.app to it.faults }, fetcher::version)
+    }
 
     private fun draw(ctx: Context, states: List<SourceState>): List<Fit> {
         val ids = CentreWidget.ids(ctx)
         if (ids.isEmpty()) return emptyList()
         Alarm.next(ctx)
         val manager = AppWidgetManager.getInstance(ctx)
-        val renderer = WidgetRenderer(ctx)
+        val time = DateTimeFormatter.ofPattern("HH'h'mm").format(LocalTime.now())
+        val renderer = WidgetRenderer(ctx, Lines.stamp(states, time))
         val lines = Lines.of(states)
         return ids.flatMap { id ->
             val (views, fits) = renderer.render(lines, CentreWidget.sizes(manager.getAppWidgetOptions(id)))
