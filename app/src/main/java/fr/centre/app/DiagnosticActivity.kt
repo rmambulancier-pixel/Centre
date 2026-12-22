@@ -104,9 +104,23 @@ class DiagnosticActivity : Activity() {
             15f, if (Alarm.exact(this)) GREEN else ORANGE), margins(top = 2))
         journal.forEach { e ->
             field(log, "${moment(e.at, seconds = true)}, ${e.causes.joinToString(" et ") { it.label }}",
-                if (e.changed.isEmpty()) "rien de nouveau" else "nouveau : " + e.changed.joinToString { it.label })
+                if (e.changed.isEmpty()) "rien de nouveau" else "nouveau : " + e.changed.joinToString { app ->
+                    app.label + e.fields[app]?.let { " (${it.joinToString()})" }.orEmpty()
+                })
         }
         cards.addView(log, margins(top = 12))
+        measures()
+    }
+
+    private fun measures() {
+        val stats = Stats(this)
+        val card = card()
+        card.addView(text("Mesures sur 7 jours", 18f, WHITE, bold = true))
+        val boot = stats.boot()?.takeIf { it.observed }
+        if (boot == null) field(card, "Démarrage du téléphone", "aucun observé depuis le début des mesures")
+        else field(card, "Démarrage du téléphone, ${moment(boot.at)}", "première relecture ${moment(boot.firstRead)}, ${boot.cause.label}")
+        stats.days().forEach { field(card, DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANCE).format(it.date), summary(it)) }
+        cards.addView(card, margins(top = 12))
     }
 
     private fun stateOf(s: SourceState): Pair<String, Int> = when {
@@ -150,6 +164,15 @@ class DiagnosticActivity : Activity() {
         private const val GREEN = 0xFF7DD69B.toInt()
         private const val ORANGE = 0xFFF5B54A.toInt()
         private const val RED = 0xFFF2647A.toInt()
+
+        private fun count(map: Map<App, Int>) = map.entries.sortedBy { it.key }.joinToString { "${it.key.label} ${it.value}" }
+
+        internal fun summary(d: Day): String = listOfNotNull(
+            "Relectures : ${d.reads}, alarmes : ${d.alarms}",
+            "En retard, téléphone éveillé : ${d.late}" + if (d.late > 0) " (pire ${d.worst} min)" else "",
+            "Différées par la veille : ${d.asleep}",
+            if (d.failures.isEmpty()) "Aucune lecture ratée" else "Lectures ratées : ${count(d.failures)}",
+        ).joinToString("\n")
 
         private fun local(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
         private fun clock(ms: Long, seconds: Boolean = false): String = DateTimeFormatter.ofPattern(if (seconds) "HH'h'mm'min'ss" else "HH'h'mm").format(local(ms))
