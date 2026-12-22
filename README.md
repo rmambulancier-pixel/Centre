@@ -6,7 +6,7 @@ d'accès à internet ; seule permission, l'alarme précise. Aucun calcul, aucun 
 
 ## État
 
-Version 0.3.2 : widget à 5 × 3 et 5 × 4, diagnostic, relecture sur signal et par alarme sans réveil.
+Version 0.4.0 : widget à 5 × 3 et 5 × 4, diagnostic, relecture sur signal et par alarme sans réveil, mesures sur 7 jours.
 
 ## Code
 
@@ -18,12 +18,13 @@ Version 0.3.2 : widget à 5 × 3 et 5 × 4, diagnostic, relecture sur signal et 
 - `CentreWidget.kt` : widget, signal des sources, alarme et relecture.
 - `Coalescer.kt` : demandes regroupées, aucune perdue.
 - `Journal.kt` : les douze dernières relectures, sans valeur lue.
+- `Stats.kt` : compteurs sur 7 jours, retard des alarmes.
 - `DiagnosticActivity.kt` : écran de diagnostic.
 
 ## Ce que Centre garde
 
 Par source : la dernière ligne lue, effacée à la première relecture du lendemain, l'heure de la dernière réussite, l'heure
-et la raison du dernier échec. Plus l'heure et la cause des douze dernières relectures. Stockage privé, exclu des sauvegardes et des transferts.
+et la raison du dernier échec. Plus l'heure et la cause des douze dernières relectures, et des compteurs par jour sur 7 jours (nombres seulement). Stockage privé, exclu des sauvegardes et des transferts.
 
 ## Fraîcheur
 

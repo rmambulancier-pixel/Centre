@@ -17,7 +17,10 @@ import java.util.concurrent.Executors
 
 class CentreWidget : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Alarm.ACTION) refresh(context, Cause.ALARME) else super.onReceive(context, intent)
+        if (intent.action == Alarm.ACTION) {
+            Stats(context).settle()
+            refresh(context, Cause.ALARME)
+        } else super.onReceive(context, intent)
     }
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = refresh(context, Cause.ANDROID)
@@ -75,12 +78,18 @@ object Alarm {
     const val DELAY_MS = 5 * 60_000L
 
     fun next(ctx: Context) {
+        val stats = Stats(ctx)
+        stats.settle()
         val at = SystemClock.elapsedRealtime() + DELAY_MS
+        stats.armed(DELAY_MS)
         if (exact(ctx)) manager(ctx).setExact(AlarmManager.ELAPSED_REALTIME, at, intent(ctx))
         else manager(ctx).set(AlarmManager.ELAPSED_REALTIME, at, intent(ctx))
     }
 
-    fun cancel(ctx: Context) = manager(ctx).cancel(intent(ctx))
+    fun cancel(ctx: Context) {
+        Stats(ctx).forget()
+        manager(ctx).cancel(intent(ctx))
+    }
 
     fun exact(ctx: Context) = manager(ctx).canScheduleExactAlarms()
 
@@ -126,6 +135,7 @@ object Refresher {
                     val changed = after.filter { s -> s.memo.doc?.let { line(s.app, it) } != before[s.app] }.map { it.app }
                     if (changed.isNotEmpty()) uselessSignals = 0 else if (Cause.SIGNAL in causes) uselessSignals++
                     Journal(ctx).add(Entry(at, causes, changed))
+                    Stats(ctx).read(causes, after)
                 }
             }
             main.post { finished(states.mapCatching { it to draw(ctx, it) }) }

@@ -84,6 +84,8 @@ class DiagnosticActivity : Activity() {
                 s.reading?.rejected?.takeIf { it.isNotEmpty() }?.let { field(card, "Barres écartées", it.joinToString("\n")) }
                 field(card, "Version installée", versions[s.app] ?: "inconnue")
                 field(card, "Dernière lecture réussie", moment(s.memo.successAt) ?: "jamais")
+                if (s.memo.doc != null) field(card, "Ligne calculée par la source",
+                    Contract.published(s.memo.doc)?.let { moment(it, seconds = true) } ?: "heure non indiquée")
                 field(card, "Dernière erreur", moment(s.memo.failureAt)?.let { "$it\n${s.memo.failure}" } ?: "aucune")
             }
             cards.addView(card, margins(top = 12))
@@ -107,6 +109,18 @@ class DiagnosticActivity : Activity() {
                 if (e.changed.isEmpty()) "rien de nouveau" else "nouveau : " + e.changed.joinToString { it.label })
         }
         cards.addView(log, margins(top = 12))
+        measures()
+    }
+
+    private fun measures() {
+        val stats = Stats(this)
+        val card = card()
+        card.addView(text("Mesures sur 7 jours", 18f, WHITE, bold = true))
+        stats.boot()?.let {
+            field(card, "Démarrage du téléphone, ${moment(it.at)}", "première relecture ${moment(it.firstRead)}, ${it.cause.label}")
+        }
+        stats.days().forEach { field(card, DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANCE).format(it.date), summary(it)) }
+        cards.addView(card, margins(top = 12))
     }
 
     private fun stateOf(s: SourceState): Pair<String, Int> = when {
@@ -150,6 +164,16 @@ class DiagnosticActivity : Activity() {
         private const val GREEN = 0xFF7DD69B.toInt()
         private const val ORANGE = 0xFFF5B54A.toInt()
         private const val RED = 0xFFF2647A.toInt()
+
+        private fun count(map: Map<App, Int>) = map.entries.sortedBy { it.key }.joinToString { "${it.key.label} ${it.value}" }
+
+        internal fun summary(d: Day): String = listOfNotNull(
+            "Relectures : ${d.reads}, alarmes : ${d.alarms}",
+            "En retard, téléphone éveillé : ${d.late}" + if (d.late > 0) " (pire ${d.worst} min)" else "",
+            "Différées par la veille : ${d.asleep}",
+            if (d.failures.isEmpty()) "Aucune lecture ratée" else "Lectures ratées : ${count(d.failures)}",
+            if (d.old.isEmpty()) null else "Ligne d'un jour passé : ${count(d.old)}",
+        ).joinToString("\n")
 
         private fun local(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
         private fun clock(ms: Long, seconds: Boolean = false): String = DateTimeFormatter.ofPattern(if (seconds) "HH'h'mm'min'ss" else "HH'h'mm").format(local(ms))
