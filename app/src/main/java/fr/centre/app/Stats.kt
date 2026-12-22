@@ -25,12 +25,10 @@ data class Day(
     /** Pire retard téléphone éveillé, en minutes. */
     val worst: Int = 0,
     val failures: Map<App, Int> = emptyMap(),
-    /** Lectures d'une ligne publiée un jour passé. */
-    val old: Map<App, Int> = emptyMap(),
 )
 
 /** Première relecture depuis le démarrage du téléphone : sans ouvrir Centre, elle ne doit pas être « à la main ». */
-data class Boot(val at: Long, val firstRead: Long, val cause: Cause)
+data class Boot(val at: Long, val firstRead: Long, val cause: Cause, val observed: Boolean)
 
 /** Mesures sur [DAYS] jours, pour juger la fraîcheur sur la durée et non sur la dernière heure. */
 class Stats(ctx: Context, private val clock: Clock = Clock(), private val zone: () -> ZoneId = ZoneId::systemDefault) {
@@ -55,25 +53,24 @@ class Stats(ctx: Context, private val clock: Clock = Clock(), private val zone: 
         val now = clock.wall()
         val bootAt = now - clock.elapsed()
         // L'heure du démarrage est déduite : une petite correction d'horloge ne fait pas un nouveau démarrage.
-        if (boot()?.let { kotlin.math.abs(it.at - bootAt) < 2 * 60_000 } != true) {
-            prefs.edit().putString("demarrage", "$bootAt|$now|${causes.first().name}").apply()
+        val known = boot()
+        if (known == null || kotlin.math.abs(known.at - bootAt) >= 2 * 60_000) {
+            // Sans démarrage déjà noté, les mesures viennent de commencer : ce démarrage-là n'a pas été observé.
+            prefs.edit().putString("demarrage", "$bootAt|$now|${causes.first().name}|${known != null}").apply()
         }
         today { d ->
             var failures = d.failures
-            var old = d.old
             states.filter { it.installed }.forEach { s ->
                 // Ligne gardée ou rien à lire : cette relecture-ci a échoué.
                 if (s.stale || s.reading == null) failures = failures.plusOne(s.app)
-                val published = s.memo.doc?.let(Contract::published)
-                if (!s.stale && s.reading != null && published != null && date(published) < date(now)) old = old.plusOne(s.app)
             }
-            d.copy(reads = d.reads + 1, failures = failures, old = old)
+            d.copy(reads = d.reads + 1, failures = failures)
         }
     }
 
     fun boot(): Boot? = runCatching {
-        val (at, first, cause) = prefs.getString("demarrage", "")!!.split("|")
-        Boot(at.toLong(), first.toLong(), Cause.valueOf(cause))
+        val p = prefs.getString("demarrage", "")!!.split("|")
+        Boot(p[0].toLong(), p[1].toLong(), Cause.valueOf(p[2]), p.getOrNull(3) == "true")
     }.getOrNull()
 
     /** Une alarme vient d'être posée pour dans [delayMs]. */
@@ -112,7 +109,7 @@ class Stats(ctx: Context, private val clock: Clock = Clock(), private val zone: 
 
     private fun Map<App, Int>.plusOne(app: App) = this + (app to (this[app] ?: 0) + 1)
 
-    private fun write(d: Day) = listOf(d.date, d.reads, d.alarms, d.late, d.asleep, d.worst, write(d.failures), write(d.old)).joinToString("|")
+    private fun write(d: Day) = listOf(d.date, d.reads, d.alarms, d.late, d.asleep, d.worst, write(d.failures)).joinToString("|")
 
     private fun write(map: Map<App, Int>) = map.entries.joinToString(",") { "${it.key.name}:${it.value}" }
 
@@ -123,7 +120,7 @@ class Stats(ctx: Context, private val clock: Clock = Clock(), private val zone: 
 
     private fun parse(line: String): Day? = runCatching {
         val p = line.split("|")
-        Day(LocalDate.parse(p[0]), p[1].toInt(), p[2].toInt(), p[3].toInt(), p[4].toInt(), p[5].toInt(), counts(p[6]), counts(p[7]))
+        Day(LocalDate.parse(p[0]), p[1].toInt(), p[2].toInt(), p[3].toInt(), p[4].toInt(), p[5].toInt(), counts(p[6]))
     }.getOrNull()
 
     companion object {

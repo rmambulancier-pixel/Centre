@@ -84,8 +84,6 @@ class DiagnosticActivity : Activity() {
                 s.reading?.rejected?.takeIf { it.isNotEmpty() }?.let { field(card, "Barres écartées", it.joinToString("\n")) }
                 field(card, "Version installée", versions[s.app] ?: "inconnue")
                 field(card, "Dernière lecture réussie", moment(s.memo.successAt) ?: "jamais")
-                if (s.memo.doc != null) field(card, "Ligne calculée par la source",
-                    Contract.published(s.memo.doc)?.let { moment(it, seconds = true) } ?: "heure non indiquée")
                 field(card, "Dernière erreur", moment(s.memo.failureAt)?.let { "$it\n${s.memo.failure}" } ?: "aucune")
             }
             cards.addView(card, margins(top = 12))
@@ -106,7 +104,9 @@ class DiagnosticActivity : Activity() {
             15f, if (Alarm.exact(this)) GREEN else ORANGE), margins(top = 2))
         journal.forEach { e ->
             field(log, "${moment(e.at, seconds = true)}, ${e.causes.joinToString(" et ") { it.label }}",
-                if (e.changed.isEmpty()) "rien de nouveau" else "nouveau : " + e.changed.joinToString { it.label })
+                if (e.changed.isEmpty()) "rien de nouveau" else "nouveau : " + e.changed.joinToString { app ->
+                    app.label + e.fields[app]?.let { " (${it.joinToString()})" }.orEmpty()
+                })
         }
         cards.addView(log, margins(top = 12))
         measures()
@@ -116,9 +116,9 @@ class DiagnosticActivity : Activity() {
         val stats = Stats(this)
         val card = card()
         card.addView(text("Mesures sur 7 jours", 18f, WHITE, bold = true))
-        stats.boot()?.let {
-            field(card, "Démarrage du téléphone, ${moment(it.at)}", "première relecture ${moment(it.firstRead)}, ${it.cause.label}")
-        }
+        val boot = stats.boot()?.takeIf { it.observed }
+        if (boot == null) field(card, "Démarrage du téléphone", "aucun observé depuis le début des mesures")
+        else field(card, "Démarrage du téléphone, ${moment(boot.at)}", "première relecture ${moment(boot.firstRead)}, ${boot.cause.label}")
         stats.days().forEach { field(card, DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANCE).format(it.date), summary(it)) }
         cards.addView(card, margins(top = 12))
     }
@@ -172,7 +172,6 @@ class DiagnosticActivity : Activity() {
             "En retard, téléphone éveillé : ${d.late}" + if (d.late > 0) " (pire ${d.worst} min)" else "",
             "Différées par la veille : ${d.asleep}",
             if (d.failures.isEmpty()) "Aucune lecture ratée" else "Lectures ratées : ${count(d.failures)}",
-            if (d.old.isEmpty()) null else "Ligne d'un jour passé : ${count(d.old)}",
         ).joinToString("\n")
 
         private fun local(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())

@@ -134,7 +134,10 @@ object Refresher {
                 Sources(PhoneFetcher(ctx), store).readAll().also { after ->
                     val changed = after.filter { s -> s.memo.doc?.let { line(s.app, it) } != before[s.app] }.map { it.app }
                     if (changed.isNotEmpty()) uselessSignals = 0 else if (Cause.SIGNAL in causes) uselessSignals++
-                    Journal(ctx).add(Entry(at, causes, changed))
+                    val fields = after.filter { it.app in changed }.associate { s ->
+                        s.app to differences(before[s.app], s.memo.doc?.let { line(s.app, it) })
+                    }
+                    Journal(ctx).add(Entry(at, causes, changed, fields))
                     Stats(ctx).read(causes, after)
                 }
             }

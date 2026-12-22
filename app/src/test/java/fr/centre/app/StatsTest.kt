@@ -59,36 +59,37 @@ class StatsTest {
         assertTrue(stats.days().isEmpty())
     }
 
-    @Test fun `premiere relecture apres demarrage gardee avec sa cause`() {
+    @Test fun `demarrage observe seulement si les mesures existaient avant lui`() {
         stats.read(listOf(Cause.ANDROID), emptyList())
-        val first = wall
+        assertFalse(stats.boot()!!.observed)
         pass(10); stats.read(listOf(Cause.MAIN), emptyList())
-        assertEquals(Boot(first - 3_600_000, first, Cause.ANDROID), stats.boot())
+        assertFalse(stats.boot()!!.observed)
         elapsed = 60_000; uptime = 60_000; wall += 60 * min
-        stats.read(listOf(Cause.MAIN), emptyList())
-        assertEquals(Cause.MAIN, stats.boot()!!.cause)
+        stats.read(listOf(Cause.ANDROID), emptyList())
+        assertEquals(Boot(wall - 60_000, wall, Cause.ANDROID, true), stats.boot())
     }
 
-    @Test fun `echecs et lignes d'un jour passe comptes par application`() {
-        val old = """{"version":1,"principal":"x","genere":"2026-01-17T23:00:00+01:00"}"""
-        val fresh = """{"version":1,"principal":"x","genere":"2026-01-18T09:00:00+01:00"}"""
-        stats.read(listOf(Cause.SIGNAL), listOf(state(App.MESHEURES, old), state(App.ETAL, fresh), state(App.COFFRE, failureAt = wall)))
+    @Test fun `echecs comptes par application`() {
+        stats.read(listOf(Cause.SIGNAL), listOf(state(App.ETAL, """{"version":1,"principal":"x"}"""), state(App.COFFRE)))
         val d = stats.days().single()
-        assertEquals(mapOf(App.MESHEURES to 1), d.old)
         assertEquals(mapOf(App.COFFRE to 1), d.failures)
         assertEquals(1, d.reads)
+    }
+
+    @Test fun `champs changes nommes sans leur valeur, et relus du journal`() {
+        fun r(json: String) = (Contract.parse(App.MONEYPILOT, json) as Parsed.Ok).reading
+        val a = r("""{"version":1,"principal":"x","statut":"a","genere":"1"}""")
+        assertEquals(listOf("statut"), differences(a, r("""{"version":1,"principal":"x","statut":"b","genere":"2"}""")))
+        assertEquals(listOf("ligne apparue"), differences(null, a))
+        val entry = Entry(1, listOf(Cause.ALARME), listOf(App.MONEYPILOT), mapOf(App.MONEYPILOT to listOf("statut", "valeur de barre")))
+        Journal(ctx).add(entry)
+        assertEquals(entry, Journal(ctx).entries().first())
     }
 
     @Test fun `sept jours gardes, le plus recent d'abord`() {
         repeat(10) { stats.read(listOf(Cause.ALARME), emptyList()); pass(24 * 60) }
         assertEquals(7, stats.days().size)
         assertEquals(27, stats.days().first().date.dayOfMonth)
-    }
-
-    @Test fun `heure de publication lue, sinon rien`() {
-        assertEquals(wall, Contract.published("""{"genere":"2026-01-18T10:00:00+01:00"}"""))
-        assertNull(Contract.published("""{"genere":"hier"}"""))
-        assertNull(Contract.published("{}"))
     }
 
     @Test fun `panne reelle comptee, meme notee avant la mesure`() {

@@ -1,7 +1,6 @@
 package fr.centre.app
 
 import org.json.JSONObject
-import java.time.OffsetDateTime
 
 /** Les quatre sources, dans l'ordre d'affichage. [cert] : SHA-256 du certificat de signature. */
 enum class App(val label: String, val pkg: String, val cert: String) {
@@ -69,14 +68,6 @@ object Contract {
         }
         return Parsed.Ok(Reading(main, text(o, "statut"), tone(o.optString("ton")), bars, profit, rejected))
     }
-
-    /**
-     * Heure à laquelle la source dit avoir calculé sa ligne (« genere »), null si absente ou illisible. Gardée hors de
-     * [Reading] : elle peut changer à chaque lecture sans que la ligne change.
-     */
-    fun published(json: String): Long? = runCatching {
-        OffsetDateTime.parse(JSONObject(json).getString("genere")).toInstant().toEpochMilli()
-    }.getOrNull()
 
     private fun text(o: JSONObject, key: String) = if (o.isNull(key)) "" else o.optString(key).trim()
 }
