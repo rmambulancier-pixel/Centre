@@ -210,4 +210,25 @@ class SourcesTest {
         assertEquals(listOf("2 échéances", "20 janvier", "27 janvier"), r.details.map { it.value })
         assertNull(r.dataAt)
     }
+
+    @Test fun `Coffre, donnees de la veille dites de minuit a la premiere analyse, puis plus rien`() {
+        fun read(time: ZonedDateTime, data: String): Pair<Line, List<String>> {
+            now = time.toInstant().toEpochMilli()
+            answers[App.COFFRE] = doc("Recours à déposer", "J-4", "orange", ""","donneesDu":"$data"""")
+            val before = Lines.of(sources.remembered(), now, paris).firstOrNull()
+            val after = Lines.of(sources.readAll(), now, paris).single()
+            return after to differences(before, after)
+        }
+        val midnight = ZonedDateTime.of(2026, 1, 18, 0, 0, 0, 0, paris)
+        assertNull(read(midnight.minusMinutes(5), "2026-01-17T23:10:00+01:00").first.dataDay)
+        val (line, _) = read(midnight.plusMinutes(3), "2026-01-17T23:10:00+01:00")
+        assertEquals(java.time.LocalDate.of(2026, 1, 17), line.dataDay)
+        // Signal de Coffre après sa première analyse du jour : seule la date change, et la mention disparaît.
+        val (next, changed) = read(midnight.plusMinutes(65), "2026-01-18T01:04:00+01:00")
+        assertNull(next.dataDay)
+        assertEquals(listOf("jour des données"), changed)
+        // Analyse arrêtée dans la journée : rien le jour même, mention dès le lendemain, et elle reste.
+        assertNull(read(midnight.plusHours(20), "2026-01-18T09:00:00+01:00").first.dataDay)
+        listOf(25L, 32L, 60L).forEach { assertEquals(java.time.LocalDate.of(2026, 1, 18), read(midnight.plusHours(it), "2026-01-18T09:00:00+01:00").first.dataDay) }
+    }
 }
