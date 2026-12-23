@@ -130,13 +130,12 @@ class DiagnosticActivity : Activity() {
         }
     }
 
-    private fun measures() = card("Mesures de la version ${BuildConfig.VERSION_NAME}") {
+    private fun measures() = card("Mesures, 7 jours gardés") {
         val stats = Stats(this@DiagnosticActivity)
-        moment(stats.since())?.let { line("Depuis $it, 7 jours gardés", GREY) }
         val boot = stats.boot()?.takeIf { it.observed }
         if (boot == null) field("Démarrage du téléphone", "aucun observé depuis le début des mesures")
         else field("Démarrage du téléphone, ${moment(boot.at)}", "première relecture ${moment(boot.firstRead)}, ${boot.cause.label}")
-        stats.days().forEach { field(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANCE).format(it.date), summary(it)) }
+        stats.days().forEach { field(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANCE).format(it.date) + ", Centre ${it.version}", summary(it)) }
     }
 
     private fun stateOf(s: SourceState): Pair<String, Int> = when {

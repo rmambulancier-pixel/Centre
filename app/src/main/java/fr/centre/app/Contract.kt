@@ -2,7 +2,7 @@ package fr.centre.app
 
 import org.json.JSONArray
 import org.json.JSONObject
-import java.time.OffsetDateTime
+import java.time.ZonedDateTime
 import kotlin.math.abs
 
 /**
@@ -90,7 +90,7 @@ object Contract {
 
     private fun dataAt(o: JSONObject, now: Long, faults: MutableList<String>): Long? {
         val s = text(o, "donneesDu").ifEmpty { return null }
-        val at = runCatching { OffsetDateTime.parse(s).toInstant().toEpochMilli() }.getOrNull()
+        val at = runCatching { ZonedDateTime.parse(s).toInstant().toEpochMilli() }.getOrNull()
         if (at == null) faults += "date des données illisible"
         else if (at > now + 5 * 60_000) faults += "date des données dans le futur"
         else return at

@@ -194,4 +194,20 @@ class SourcesTest {
         assertEquals(emptyList<String>(), differences(grey, grey))
         assertEquals(listOf("ligne apparue"), differences(grey, grey.copy(main = "Délai", muted = false)))
     }
+
+    @Test fun `date des donnees avec decalage, en UTC ou avec le nom du fuseau`() {
+        val at = ZonedDateTime.of(2026, 1, 18, 9, 5, 0, 0, paris).toInstant().toEpochMilli()
+        listOf("2026-01-18T09:05:00+01:00", "2026-01-18T08:05:00.000Z", "2026-01-18T09:05+01:00", "2026-01-18T09:05:00+01:00[Europe/Paris]").forEach {
+            assertEquals(it, emptyList<String>(), faults(App.COFFRE, doc("Recours à déposer", "J-4", more = ""","donneesDu":"$it"""")))
+            assertEquals(it, at, sources.readAll().first { s -> s.app == App.COFFRE }.reading!!.dataAt)
+        }
+    }
+
+    @Test fun `Coffre, details de meme libelle gardes tous les deux, date absente sans anomalie`() {
+        val d = """{"libelle":"Sous 7 jours","valeur":"2 échéances","ton":"orange"},{"libelle":"Audience","valeur":"20 janvier"},{"libelle":"Audience","valeur":"27 janvier"}"""
+        assertEquals(emptyList<String>(), faults(App.COFFRE, doc("Audience, 1 autre", "J-2", more = ""","details":[$d]""")))
+        val r = sources.readAll().first { it.app == App.COFFRE }.reading!!
+        assertEquals(listOf("2 échéances", "20 janvier", "27 janvier"), r.details.map { it.value })
+        assertNull(r.dataAt)
+    }
 }

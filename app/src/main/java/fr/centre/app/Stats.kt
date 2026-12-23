@@ -10,6 +10,8 @@ import kotlin.math.abs
 /** Compteurs d'une journée. Aucune valeur lue, aucun texte publié : des nombres seulement. */
 data class Day(
     val date: LocalDate,
+    /** Version de Centre mesurée : une mise à jour ouvre un nouveau compte, sans effacer le précédent. */
+    val version: String,
     val reads: Int = 0,
     val alarms: Int = 0,
     /** Alarmes reçues pendant que l'économiseur de batterie était actif. */
@@ -26,7 +28,7 @@ data class Day(
 data class Boot(val at: Long, val firstRead: Long, val cause: Cause, val observed: Boolean)
 
 /**
- * Mesures sur [DAYS] jours, remises à zéro à chaque nouvelle version de Centre : elles jugent la version installée.
+ * Mesures sur [DAYS] jours, par jour et par version de Centre.
  *
  * Le retard d'une alarme ne dit rien d'utile : écran éteint, Android la retient exprès jusqu'au rallumage. Ce qui compte
  * est l'âge du widget quand Mickaël le regarde, donc à l'ouverture de Centre.
@@ -36,14 +38,11 @@ class Stats(
     private val now: () -> Long = System::currentTimeMillis,
     private val sinceBoot: () -> Long = SystemClock::elapsedRealtime,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
-    private val version: Int = BuildConfig.VERSION_CODE,
+    private val version: String = BuildConfig.VERSION_NAME,
 ) {
     private val prefs = ctx.getSharedPreferences("mesures", Context.MODE_PRIVATE)
 
     fun days(): List<Day> = synchronized(LOCK) { prefs.getString("jours", "").orEmpty().lines().mapNotNull(::parse) }
-
-    /** Début des mesures de cette version. */
-    fun since(): Long = prefs.getLong("depuis", 0)
 
     fun alarm(saver: Boolean) = today { it.copy(alarms = it.alarms + 1, saver = it.saver + if (saver) 1 else 0) }
 
@@ -64,13 +63,11 @@ class Stats(
     }
 
     private fun today(change: (Day) -> Day) = synchronized(LOCK) {
-        if (prefs.getInt("version", 0) != version) {
-            prefs.edit().putInt("version", version).putLong("depuis", now()).remove("jours").apply()
-        }
         val date = Instant.ofEpochMilli(now()).atZone(zone()).toLocalDate()
         val all = days()
-        val day = change(all.firstOrNull { it.date == date } ?: Day(date))
-        val kept = (listOf(day) + all.filter { it.date != date }).sortedByDescending { it.date }.filter { it.date > date.minusDays(DAYS) }
+        val (current, others) = all.partition { it.date == date && it.version == version }
+        val day = change(current.firstOrNull() ?: Day(date, version))
+        val kept = (listOf(day) + others).sortedByDescending { it.date }.filter { it.date > date.minusDays(DAYS) }
         prefs.edit().putString("jours", kept.joinToString("\n", transform = ::write)).apply()
     }
 
@@ -89,14 +86,15 @@ class Stats(
     }.getOrNull()
 
     private fun write(d: Day) = listOf(
-        d.date, d.reads, d.alarms, d.saver, d.opened, d.old, d.worst, d.failures.entries.joinToString(",") { "${it.key.name}:${it.value}" },
+        d.date, d.reads, d.alarms, d.saver, d.opened, d.old, d.worst, d.failures.entries.joinToString(",") { "${it.key.name}:${it.value}" }, d.version,
     ).joinToString("|")
 
     private fun parse(line: String): Day? = runCatching {
         val p = line.split("|")
         val n = p.subList(1, 7).map(String::toInt)
         val failures = p[7].split(",").filter { it.isNotEmpty() }.associate { App.valueOf(it.substringBefore(':')) to it.substringAfter(':').toInt() }
-        Day(LocalDate.parse(p[0]), n[0], n[1], n[2], n[3], n[4], n[5], failures)
+        // La 0.5.0 n'écrivait pas sa version.
+        Day(LocalDate.parse(p[0]), p.getOrNull(8) ?: "0.5.0", n[0], n[1], n[2], n[3], n[4], n[5], failures)
     }.getOrNull()
 
     companion object {

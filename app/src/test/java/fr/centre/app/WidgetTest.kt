@@ -135,6 +135,33 @@ class WidgetTest {
         }
     }
 
+    /** Lignes que Coffre publie depuis sa version 2.1.0 : nature de l'échéance, nombre d'autres alertes, compte à rebours. */
+    @Test fun `Coffre, titre long, pastille et titre seul`() {
+        val yesterday = java.time.LocalDate.of(2026, 1, 16)
+        val cases = listOf(
+            Line(App.COFFRE, "Recours à déposer, 2 autres", "aujourd'hui", Tone.RED),
+            Line(App.COFFRE, "Réponse à envoyer", "demain", Tone.ORANGE),
+            Line(App.COFFRE, "Observations écrites à déposer, 12 autres", "retard 2 j", Tone.RED),
+            Line(App.COFFRE, "Recours à déposer, 2 autres", "J-4", Tone.ORANGE, dataDay = yesterday),
+            Line(App.COFFRE, "3 documents à traiter", "", Tone.ORANGE),
+            Line(App.COFFRE, "3 documents à traiter", "", Tone.ORANGE, dataDay = yesterday),
+        )
+        cases.forEachIndexed { i, line ->
+            for ((size, name) in listOf(small to "5x3", large to "5x4")) {
+                val (v, fit) = view(usual.dropLast(1) + line, size)
+                println("Coffre $i $name $fit")
+                save(v, "coffre-$i-$name"); whole(v, 4); uncut(v)
+                val row = v.findViewById<ViewGroup>(R.id.lignes).getChildAt(3)
+                val title = row.findViewById<TextView>(R.id.principal)
+                val pill = row.findViewById<TextView>(R.id.pastille)
+                assertEquals("titre coupé", 0, title.layout.getEllipsisCount(title.lineCount - 1))
+                assertEquals(line.main, if (line.status.isEmpty()) View.GONE else View.VISIBLE, pill.visibility)
+                if (line.status.isNotEmpty()) assertTrue("pastille coupée", pill.paint.measureText(line.status) <= pill.width - pill.paddingLeft - pill.paddingRight)
+                assertEquals(line.main, if (line.dataDay == null) View.GONE else View.VISIBLE, row.findViewById<View>(R.id.detail).visibility)
+            }
+        }
+    }
+
     @Test fun `entier avec des textes agrandis de 30 pour cent`() {
         RuntimeEnvironment.setFontScale(1.3f)
         for (size in listOf(small, large)) view(usual, size).let { (v, f) -> println("130 % $f"); whole(v, 4) }

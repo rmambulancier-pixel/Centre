@@ -20,7 +20,7 @@ class StatsTest {
     private val min = 60_000L
     private var wall = ZonedDateTime.of(2026, 1, 18, 10, 0, 0, 0, paris).toInstant().toEpochMilli()
     private var boot = wall - 60 * min
-    private fun stats(version: Int = 1) = Stats(ctx, { wall }, { wall - boot }, { paris }, version)
+    private fun stats(version: String = "1.0") = Stats(ctx, { wall }, { wall - boot }, { paris }, version)
     private val stats = stats()
     private fun state(app: App, readable: Boolean) =
         SourceState(app, true, true, if (readable) Reading("x", "", Tone.NORMAL, emptyList()) else null, false, Memo(failure = "x"))
@@ -39,13 +39,17 @@ class StatsTest {
         assertEquals(3 to 2, stats.days().single().let { it.alarms to it.saver })
     }
 
-    @Test fun `nouvelle version, mesures remises a zero, demarrage conserve`() {
+    @Test fun `mise a jour, nouveau compte sans effacer le precedent`() {
         stats.read(listOf(Cause.ALARME), emptyList(), null)
-        wall += 5 * min
-        stats(version = 2).alarm(saver = false)
-        assertEquals(0 to 1, stats.days().single().let { it.reads to it.alarms })
-        assertEquals(wall, stats.since())
-        assertNotNull(stats.boot())
+        stats(version = "1.1").run { alarm(saver = false); alarm(saver = true) }
+        assertEquals(setOf(Triple("1.0", 1, 0), Triple("1.1", 0, 2)), stats.days().map { Triple(it.version, it.reads, it.alarms) }.toSet())
+    }
+
+    @Test fun `mesures ecrites par la 0_5_0, relues apres mise a jour`() {
+        ctx.getSharedPreferences("mesures", Context.MODE_PRIVATE).edit().putString("jours", "2026-01-18|9|8|3|2|1|14|COFFRE:1").commit()
+        assertEquals(Day(LocalDate.of(2026, 1, 18), "0.5.0", 9, 8, 3, 2, 1, 14, mapOf(App.COFFRE to 1)), stats.days().single())
+        stats.alarm(saver = false)
+        assertEquals(listOf("1.0", "0.5.0"), stats.days().map { it.version })
     }
 
     @Test fun `mesures de la version precedente au mauvais format, sans panne`() {
@@ -77,7 +81,7 @@ class StatsTest {
     }
 
     @Test fun `resume d'une journee, lisible`() {
-        val day = Day(LocalDate.of(2026, 1, 18), reads = 30, alarms = 20, saver = 4, opened = 5, old = 1, worst = 14, failures = mapOf(App.COFFRE to 1))
+        val day = Day(LocalDate.of(2026, 1, 18), "1.0", reads = 30, alarms = 20, saver = 4, opened = 5, old = 1, worst = 14, failures = mapOf(App.COFFRE to 1))
         assertEquals("Relectures : 30, alarmes : 20, dont 4 en économie de batterie\nOuvertures de Centre : 5, widget de plus de 6 min : 1 (pire 14 min)\nLectures ratées : Coffre 1",
             DiagnosticActivity.summary(day))
     }
