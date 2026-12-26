@@ -10,13 +10,13 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.SizeF
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
-import java.util.concurrent.Executors
 
 class CentreWidget : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -34,10 +34,7 @@ class CentreWidget : AppWidgetProvider() {
 
     override fun onDisabled(context: Context) = Alarm.cancel(context)
 
-    private fun refresh(context: Context, cause: Cause) {
-        val pending = goAsync()
-        Refresher.request(context, cause) { pending?.finish() }
-    }
+    private fun refresh(context: Context, cause: Cause) = Refresher.fromReceiver(context, cause, goAsync())
 
     companion object {
         fun ids(ctx: Context): IntArray =
@@ -64,8 +61,7 @@ class CentreWidget : AppWidgetProvider() {
 class SignalReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION) return
-        val pending = goAsync()
-        Refresher.request(context, Cause.SIGNAL) { pending?.finish() }
+        Refresher.fromReceiver(context, Cause.SIGNAL, goAsync())
     }
 
     companion object { const val ACTION = "fr.centre.app.action.REFRESH" }
@@ -103,7 +99,7 @@ object Alarm {
 
 typealias Outcome = Result<Pair<List<SourceState>, List<Fit>>>
 
-/** Une relecture à la fois : lecture hors du fil principal, puis dessin de chaque widget posé. */
+/** Une relecture à la fois : lecture et dessin de chaque widget posé, hors du fil principal. */
 object Refresher {
     /**
      * Écart minimal entre deux relectures. Après plusieurs signaux de suite sans rien de nouveau, il s'allonge : une
@@ -118,11 +114,34 @@ object Refresher {
         else -> count
     }
 
+    /** Au-delà, un récepteur est rendu à Android avant la fin : trop longtemps ouvert, il passe pour un blocage. */
+    internal const val HOLD_MS = 9_000L
+
     @Volatile private var uselessSignals = 0
     private var lastSignal = 0L
-    private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var queue: Coalescer<Outcome>? = null
+    private var thread: HandlerThread? = null
+
+    /** Fil de travail avec file de messages, pour pouvoir y créer les vues mesurées. */
+    private fun worker(): Handler {
+        val t = thread?.takeIf { it.isAlive } ?: HandlerThread("centre").apply { start() }.also { thread = it }
+        return Handler(t.looper)
+    }
+
+    /** [finish] appelé une seule fois : par la fonction rendue, ou après [HOLD_MS] si le travail tarde. */
+    internal fun bounded(finish: () -> Unit, later: (Long, () -> Unit) -> Unit): () -> Unit {
+        var open = true
+        val once = { if (open) { open = false; finish() } }
+        later(HOLD_MS, once)
+        return once
+    }
+
+    /** Relecture demandée par un récepteur. Une relecture retardée (signaux en boucle) ne le garde pas ouvert. */
+    fun fromReceiver(context: Context, cause: Cause, pending: BroadcastReceiver.PendingResult?) {
+        val done = bounded({ pending?.finish() }) { ms, job -> main.postDelayed(job, ms) }
+        request(context, cause) { done() }
+    }
 
     /** À appeler du fil principal. [done] est toujours appelé, sur ce même fil. */
     fun request(context: Context, cause: Cause, done: (Outcome) -> Unit) {
@@ -134,7 +153,7 @@ object Refresher {
     }
 
     private fun read(ctx: Context, causes: List<Cause>, finished: (Outcome) -> Unit) {
-        worker.execute {
+        worker().post {
             // Heure du début : celle qui dit avec quel retard la demande est servie.
             val at = System.currentTimeMillis()
             val states = runCatching {
@@ -143,7 +162,8 @@ object Refresher {
                 val before = Lines.of(sources.remembered()).associateBy { it.app }
                 sources.readAll().also { after -> note(ctx, at, causes, before, after, fetcher) }
             }
-            main.post { finished(states.mapCatching { it to draw(ctx, it) }) }
+            val outcome = states.mapCatching { it to draw(ctx, it) }
+            main.post { finished(outcome) }
         }
     }
 

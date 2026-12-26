@@ -6,10 +6,12 @@
     <string name="widget_waiting">Lecture en cours…</string>
     <string name="widget_empty">Rien à afficher</string>
     <color name="fond">#FF0F1419</color>
-    <style name="Theme.Centre" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/fond</item>
-        <item name="android:colorBackground">@color/fond</item>
-        <item name="android:colorAccent">#FF7FB2FF</item>
+    <style name="Theme.Centre" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/page</item>
+        <item name="android:colorBackground">@color/page</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 
     <!-- Police du téléphone (DeviceDefault), comme le reste de l'écran d'accueil. -->

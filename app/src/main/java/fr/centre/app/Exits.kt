@@ -1,0 +1,33 @@
+package fr.centre.app
+
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import android.content.Context
+
+/**
+ * Arrêts anormaux de Centre, tels qu'Android les a notés : un widget figé peut venir de là, et rien d'autre ne le dit.
+ * Les arrêts ordinaires (mise à jour, fermeture, manque de mémoire du téléphone) ne sont pas montrés.
+ */
+object Exits {
+    data class Exit(val at: Long, val label: String)
+
+    private const val DAYS = 7L
+
+    fun recent(ctx: Context, now: Long = System.currentTimeMillis()): List<Exit> = runCatching {
+        ctx.getSystemService(ActivityManager::class.java)
+            .getHistoricalProcessExitReasons(null, 0, 20)
+            .filter { it.timestamp > now - DAYS * 24 * 3_600_000 }
+            .mapNotNull { info -> label(info.reason, info.description)?.let { Exit(info.timestamp, it) } }
+    }.getOrDefault(emptyList())
+
+    internal fun label(reason: Int, description: String?): String? = when {
+        // Sur Android 17.0 et 17.1, la limite de mémoire est dite dans la description ; depuis 17.2, dans la raison.
+        reason == ApplicationExitInfo.REASON_MEMORY_LIMITER || description?.contains("MemoryLimiter") == true ->
+            "trop de mémoire, arrêté par Android"
+        reason == ApplicationExitInfo.REASON_ANR -> "bloqué, arrêté par Android"
+        reason == ApplicationExitInfo.REASON_CRASH || reason == ApplicationExitInfo.REASON_CRASH_NATIVE -> "plantage"
+        reason == ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "démarrage raté"
+        reason == ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "consommation excessive, arrêté par Android"
+        else -> null
+    }
+}

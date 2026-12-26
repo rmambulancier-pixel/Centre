@@ -27,7 +27,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 /** Widget aux deux tailles de Mickaël, dessiné par le vrai code. Valeurs inventées. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "fr-w443dp-h986dp-390dpi")
+@Config(sdk = [37], qualifiers = "fr-w443dp-h986dp-390dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class WidgetTest {
     private val ctx: Context = RuntimeEnvironment.getApplication()
@@ -213,4 +213,23 @@ class WidgetTest {
             (0 until all.length).map { all.item(it).nodeName }.forEach { assertTrue("${f.name} : $it", it in allowed) }
         }
     }
+
+    /** Android 17 refuse un widget dont les images dépassent 6 octets par pixel d'écran et par octet : on en reste très loin. */
+    @Test fun `images du widget bien sous la limite d Android 17`() {
+        val d = ctx.resources.displayMetrics
+        val limit = 6L * d.widthPixels * d.heightPixels
+        for (size in listOf(small, large)) {
+            val (v, _) = view(usual, size)
+            fun bytes(x: View): Long = when (x) {
+                is android.widget.ImageView -> (x.drawable as? BitmapDrawable)?.bitmap?.allocationByteCount?.toLong() ?: 0L
+                is ViewGroup -> (0 until x.childCount).sumOf { bytes(x.getChildAt(it)) }
+                else -> 0L
+            }
+            val total = bytes(v)
+            println("images du widget : $total octets, limite $limit")
+            assertTrue("icônes absentes", total > 0)
+            assertTrue("$total octets", total < limit / 4)
+        }
+    }
+
 }

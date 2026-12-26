@@ -56,13 +56,14 @@ class WidgetRenderer(
     private val headScales = mutableMapOf<Float, Float>()
     private val fitted = mutableMapOf<Triple<Line, Look, Float>, Sizes>()
     private val icons = mutableMapOf<Pair<App, Int>, Bitmap?>()
+    private val launches = mutableMapOf<App, Intent?>()
 
     /** Tailles calculées pour une ligne : titre et détail en sp, largeur des barres en dp. */
     private class Sizes(val title: Float, val detail: Float, val bars: Float)
 
     fun render(lines: List<Line>, sizes: List<SizeF>): Pair<RemoteViews, List<Fit>> {
         val fits = sizes.distinct().map { fit(lines, it) }
-        val views = fits.associate { it.size to build(lines, it.look, it.extra, it.size.width) }
+        val views = fits.associate { it.size to build(lines, it.look, it.extra, it.size.width, final = true) }
         return (if (views.size == 1) views.values.single() else RemoteViews(views)) to fits
     }
 
@@ -139,21 +140,22 @@ class WidgetRenderer(
         rv.setTextColor(R.id.etat, if (stamp?.alert == true) color(Tone.ORANGE) else SOFT)
     }
 
-    private fun build(lines: List<Line>, look: Look, extra: Float, widthDp: Float): RemoteViews {
+    /** [final] : le widget envoyé à Android. Les essais de mesure se passent d'icônes et de gestes, inutiles à la hauteur. */
+    private fun build(lines: List<Line>, look: Look, extra: Float, widthDp: Float, final: Boolean = false): RemoteViews {
         val rv = RemoteViews(ctx.packageName, R.layout.widget_centre)
         head(rv, look.pad + 2 + extra, headScale(widthDp))
-        rv.setOnClickPendingIntent(R.id.entete, open(Intent(ctx, DiagnosticActivity::class.java), 1))
+        if (final) rv.setOnClickPendingIntent(R.id.entete, open(Intent(ctx, DiagnosticActivity::class.java), 1))
         rv.setViewVisibility(R.id.vide, if (lines.isEmpty()) View.VISIBLE else View.GONE)
         rv.setTextViewText(R.id.vide, ctx.getString(R.string.widget_empty))
         rv.removeAllViews(R.id.lignes)
         lines.forEachIndexed { i, line ->
             val sizes = fitted.getOrPut(Triple(line, look, widthDp)) { sizes(line, look, widthDp) }
-            rv.addView(R.id.lignes, row(line, look, extra, first = i == 0, last = i == lines.lastIndex, sizes))
+            rv.addView(R.id.lignes, row(line, look, extra, first = i == 0, last = i == lines.lastIndex, sizes, final))
         }
         return rv
     }
 
-    private fun row(line: Line, look: Look, extra: Float, first: Boolean, last: Boolean, sizes: Sizes): RemoteViews {
+    private fun row(line: Line, look: Look, extra: Float, first: Boolean, last: Boolean, sizes: Sizes, final: Boolean = false): RemoteViews {
         val rv = RemoteViews(ctx.packageName, R.layout.widget_ligne)
         val pad = look.pad + extra
         rv.setViewVisibility(R.id.filet, if (first) View.GONE else View.VISIBLE)
@@ -161,7 +163,7 @@ class WidgetRenderer(
         rv.setViewPadding(R.id.contenu, px(16f), px(pad), px(14f), px(if (last) pad + 4 else pad))
         rv.setViewLayoutWidth(R.id.icone, look.icon.toFloat(), COMPLEX_UNIT_DIP)
         rv.setViewLayoutHeight(R.id.icone, look.icon.toFloat(), COMPLEX_UNIT_DIP)
-        icons.getOrPut(line.app to look.icon) { tile(line.app, look.icon) }?.let { rv.setImageViewBitmap(R.id.icone, it) }
+        if (final) icons.getOrPut(line.app to look.icon) { tile(line.app, look.icon) }?.let { rv.setImageViewBitmap(R.id.icone, it) }
 
         rv.setViewVisibility(R.id.nom, if (look.names) View.VISIBLE else View.GONE)
         rv.setTextViewText(R.id.nom, line.app.label)
@@ -189,7 +191,7 @@ class WidgetRenderer(
         rv.setViewLayoutWidth(R.id.barres, sizes.bars, COMPLEX_UNIT_DIP)
         bar(rv, line.bars.getOrNull(0), R.id.barre1_texte, R.id.barre1)
         bar(rv, line.bars.getOrNull(1), R.id.barre2_texte, R.id.barre2)
-        ctx.packageManager.getLaunchIntentForPackage(line.app.pkg)?.let {
+        if (final) launches.getOrPut(line.app) { ctx.packageManager.getLaunchIntentForPackage(line.app.pkg) }?.let {
             rv.setOnClickPendingIntent(R.id.ligne, open(it, 10 + line.app.ordinal))
         }
         return rv

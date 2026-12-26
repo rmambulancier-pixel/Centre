@@ -6,8 +6,9 @@ d'accès à internet ; seule permission, l'alarme précise. Aucun calcul, aucun 
 
 ## État
 
-Version 0.5.1 : widget à 5 × 3 et 5 × 4, relecture sur signal et par alarme sans réveil, y compris en économie de batterie,
-contrôle automatique des quatre sources, précisions publiées par les sources, mesures sur 7 jours.
+Version 0.6.0, pour Android 17 (API 37.2 à la compilation, cible 37, Android 12 au minimum) : widget à 5 × 3 et 5 × 4, relecture sur signal et par alarme sans réveil, y compris en économie de batterie,
+contrôle automatique des quatre sources, précisions publiées par les sources, mesures sur 7 jours,
+écran clair ou sombre, rapport sans aucune valeur à partager.
 
 ## Code
 
@@ -21,6 +22,8 @@ contrôle automatique des quatre sources, précisions publiées par les sources,
 - `Journal.kt` : les douze dernières relectures, sans valeur lue.
 - `FaultLog.kt` : anomalies des sources, avec leur version, leur début et leur fin.
 - `Stats.kt` : compteurs sur 7 jours, âge du widget à l'ouverture de Centre.
+- `Exits.kt` : arrêts anormaux de Centre notés par Android.
+- `Report.kt` : rapport à partager, sans valeur ni texte publié par les sources.
 - `DiagnosticActivity.kt` : écran de Centre.
 
 ## Ce que Centre garde
@@ -45,7 +48,9 @@ ou le nombre d'anomalies s'il y en a.
 ## Compiler et signer
 
     ./gradlew testDebugUnitTest lintDebug
-    CENTRE_KEYSTORE=/chemin/centre.jks CENTRE_KEYSTORE_PASSWORD=… ./gradlew assembleRelease
+    CENTRE_KEYSTORE=/chemin/centre.jks CENTRE_KEYSTORE_PASSWORD=… outils/livrer.sh
+
+`outils/livrer.sh` enchaîne tests, lint et signature, puis refuse tout APK signé d'un autre certificat.
 
 La clé et son mot de passe ne sont jamais dans le dépôt. Le flux GitHub « APK signée » se lance à la main seulement et
 lit les secrets `CENTRE_KEYSTORE_BASE64` et `CENTRE_KEYSTORE_PASSWORD`.

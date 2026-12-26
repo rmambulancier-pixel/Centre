@@ -1,59 +1,104 @@
 package fr.centre.app
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Écran unique de Centre : contrôles, puis chaque source avec ses précisions, puis les mesures. */
+/**
+ * Écran unique de Centre : le verdict, les quatre sources, puis le détail technique replié. Les deux actions sont en bas,
+ * sous le pouce. Suit le thème clair ou sombre du téléphone.
+ */
 class DiagnosticActivity : Activity() {
     private lateinit var cards: LinearLayout
     private lateinit var button: Button
+    private lateinit var share: Button
     private lateinit var status: TextView
+    private lateinit var progress: ProgressBar
+
+    /** Parties dépliées, gardées d'une relecture et d'une rotation à l'autre. */
+    private val unfolded = mutableSetOf<String>()
+
+    /** Rapport de la dernière relecture affichée. */
+    internal var report: String? = null
+        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val page = column().apply { setPadding(dp(16), dp(16), dp(16), dp(24)) }
-        page.addView(text("Centre", 26f, WHITE, bold = true))
-        status = text(SUBTITLE, 15f, GREY)
+        savedInstanceState?.getStringArrayList(OPEN)?.let(unfolded::addAll)
+
+        val page = column().apply { setPadding(dp(16), dp(12), dp(16), dp(16)) }
+        page.addView(text("Centre", 28f, color(R.color.texte), bold = true).apply { isAccessibilityHeading = true })
+        status = text(SUBTITLE, 15f, color(R.color.texte_doux))
         page.addView(status)
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            visibility = View.INVISIBLE
+        }
+        page.addView(progress, margins(top = 4))
+        cards = column().apply { id = R.id.sources }
+        page.addView(cards, margins())
+
+        // Sur un grand écran, la page garde une largeur de lecture confortable.
+        val width = if (resources.configuration.screenWidthDp > MAX_WIDTH_DP) dp(MAX_WIDTH_DP) else FrameLayout.LayoutParams.MATCH_PARENT
+        val centered = FrameLayout(this)
+        centered.addView(page, FrameLayout.LayoutParams(width, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
+
+        share = Button(this, null, 0, android.R.style.Widget_Material_Button_Borderless_Colored).apply {
+            text = "Partager le rapport"
+            isAllCaps = false
+            isEnabled = false
+            setOnClickListener { shareReport() }
+        }
         button = Button(this).apply {
             id = R.id.relire
             text = RELOAD
             isAllCaps = false
             setOnClickListener { reload(Cause.MAIN) }
         }
-        page.addView(button, margins(top = 12))
-        cards = column().apply { id = R.id.sources }
-        page.addView(cards, margins())
-        page.addView(text("Centre ${BuildConfig.VERSION_NAME}, certificat (SHA-256) :", 13f, GREY), margins(top = 20))
-        page.addView(text(PhoneFetcher.fingerprint(this, packageName) ?: "illisible", 12f, GREY, mono = true).apply { setTextIsSelectable(true) })
-        val scroll = ScrollView(this).apply { clipToPadding = false; addView(page) }
-        scroll.setOnApplyWindowInsetsListener { v, insets ->
+        val actions = LinearLayout(this).apply { setPadding(dp(12), dp(4), dp(12), dp(8)) }
+        actions.addView(share, LinearLayout.LayoutParams(0, dp(52), 1f))
+        actions.addView(button, LinearLayout.LayoutParams(0, dp(52), 1f))
+
+        val root = column()
+        root.addView(ScrollView(this).apply { addView(centered) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(actions)
+        root.setOnApplyWindowInsetsListener { v, insets ->
             val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             v.setPadding(i.left, i.top, i.right, i.bottom)
             insets
         }
-        setContentView(scroll)
+        setContentView(root)
     }
 
     override fun onResume() { super.onResume(); reload(Cause.OUVERTURE) }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putStringArrayList(OPEN, ArrayList(unfolded))
+    }
+
     private fun reload(cause: Cause) {
         button.isEnabled = false
         button.text = "Lecture en cours…"
+        progress.visibility = View.VISIBLE
         Refresher.request(this, cause) { result ->
             if (isDestroyed) return@request
             result.onSuccess { (states, fits) ->
@@ -62,71 +107,88 @@ class DiagnosticActivity : Activity() {
             }.onFailure { status.text = "Relecture impossible : $it" }
             button.isEnabled = true
             button.text = RELOAD
+            progress.visibility = View.INVISIBLE
         }
     }
 
     internal fun show(states: List<SourceState>, versions: Map<App, String?>, fits: List<Fit>) {
-        status.text = SUBTITLE
+        status.text = "Relu à ${DateTimeFormatter.ofPattern("HH'h'mm").format(LocalTime.now())}"
+        val exits = Exits.recent(this)
+        report = Report.build(this, states, versions, fits, exits)
+        share.isEnabled = true
         cards.removeAllViews()
-        checks(states)
+        checks(states, exits)
         val lines = Lines.of(states).associateBy { it.app }
         states.forEach { source(it, lines[it.app], versions[it.app]) }
         widget(fits)
         readings()
         measures()
+        about()
     }
 
-    /** Verdict de la dernière relecture, puis anomalies terminées depuis moins de 7 jours. */
-    private fun checks(states: List<SourceState>) = card("Contrôles") {
+    private fun shareReport() {
+        val text = report ?: return
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        startActivity(Intent.createChooser(send, "Partager le rapport de Centre"))
+    }
+
+    /** Verdict de la dernière relecture, arrêts anormaux de Centre, puis anomalies terminées depuis moins de 7 jours. */
+    private fun checks(states: List<SourceState>, exits: List<Exits.Exit>) = card("Contrôles") {
         val log = FaultLog(this@DiagnosticActivity)
         val (ongoing, ended) = log.entries().partition(log::ongoing)
         val present = states.count { it.installed }
-        if (ongoing.isEmpty()) line("Aucune anomalie, $present source${if (present > 1) "s" else ""} vérifiée${if (present > 1) "s" else ""}", GREEN)
-        else line("${ongoing.size} anomalie${if (ongoing.size > 1) "s" else ""} en ce moment", ORANGE)
+        if (ongoing.isEmpty()) line("Aucune anomalie, $present source${s(present)} vérifiée${s(present)}", color(R.color.vert), size = 17f)
+        else line("${ongoing.size} anomalie${s(ongoing.size)} en ce moment", color(R.color.orange), size = 17f)
         ongoing.forEach { field("${it.app.label} ${it.version}", "${it.text}, depuis ${moment(it.first)}") }
-        if (ended.isNotEmpty()) line("Terminées, 7 jours gardés", GREY, top = 14)
-        ended.forEach { field("${it.app.label} ${it.version}, ${span(it.first, it.last)}", "${it.text}, ${it.count} relecture${if (it.count > 1) "s" else ""}") }
+        exits.forEach { field("Centre s'est arrêté ${moment(it.at)}", it.label, color(R.color.rouge)) }
+        if (ended.isNotEmpty()) fold("terminees", "Terminées, 7 jours gardés (${ended.size})") {
+            ended.forEach { field("${it.app.label} ${it.version}, ${span(it.first, it.last)}", "${it.text}, ${it.count} relecture${s(it.count)}") }
+        }
     }
 
-    private fun source(s: SourceState, line: Line?, version: String?) = card(s.app.label) {
-        val (state, color) = stateOf(s)
-        line(state, color)
-        field("Ligne affichée", when {
-            line != null -> listOf(line.main, line.status).filter { it.isNotEmpty() }.joinToString("\n") +
-                line.bars.joinToString("") { "\n${it.label} ${it.value}" }
-            !s.installed -> "aucune, application absente"
-            else -> "aucune, rien à signaler"
-        })
+    private fun source(s: SourceState, line: Line?, version: String?) = card(s.app.label, dot = WidgetRenderer.appColor(s.app)) {
+        val (state, tone) = stateOf(s)
+        line(state, tone)
+        if (line != null) {
+            line(line.main, color(R.color.texte), top = 8, size = 17f, bold = true)
+            if (line.status.isNotEmpty()) line(line.status, color(R.color.texte_doux))
+            line.bars.forEach { pair(it.label, it.value, tone(it.tone)) }
+        } else field("Ligne affichée", if (!s.installed) "aucune, application absente" else "aucune, rien à signaler")
         if (!s.installed) return@card
         val r = s.reading
         // Le bénéfice d'Étal prend la place du statut de MoneyPilot : sans cette ligne, il serait perdu.
         if (r != null && line != null && r.status.isNotEmpty() && r.status != line.status) field("Statut non affiché sur le widget", r.status)
-        s.faults.forEach { field("Anomalie", it) }
-        r?.details?.forEach { pair(it.label, it.value, if (it.tone == Tone.NORMAL) WHITE else WidgetRenderer.color(it.tone)) }
+        s.faults.forEach { field("Anomalie", it, color(R.color.orange)) }
+        r?.details?.forEach { pair(it.label, it.value, tone(it.tone)) }
         if (r != null) pair("Données vérifiées", r.dataAt?.let { moment(it) } ?: "heure non publiée")
-        pair("Version installée", version ?: "inconnue")
-        pair("Dernière lecture réussie", moment(s.memo.successAt) ?: "jamais")
-        pair("Dernière erreur", moment(s.memo.failureAt)?.let { it + if (s.memo.successAt > s.memo.failureAt) ", résolue" else "" } ?: "aucune")
-        if (s.memo.failureAt > 0 && s.memo.failure !in s.faults) line(s.memo.failure, GREY)
+        fold("source.${s.app.name}", "Détails techniques") {
+            pair("Version installée", version ?: "inconnue")
+            pair("Dernière lecture réussie", moment(s.memo.successAt) ?: "jamais")
+            pair("Dernière erreur", moment(s.memo.failureAt)?.let { it + if (s.memo.successAt > s.memo.failureAt) ", résolue" else "" } ?: "aucune")
+            if (s.memo.failureAt > 0 && s.memo.failure !in s.faults) line(s.memo.failure, color(R.color.texte_doux))
+        }
+        packageManager.getLaunchIntentForPackage(s.app.pkg)?.let { launch -> action("Ouvrir ${s.app.label}") { startActivity(launch) } }
     }
 
     private fun widget(fits: List<Fit>) = card("Widget") {
-        if (fits.isEmpty()) line("Non posé sur l'écran d'accueil", GREY)
+        if (fits.isEmpty()) line("Non posé sur l'écran d'accueil", color(R.color.texte_doux))
         fits.forEach {
             pair("%.0f × %.0f dp".format(Locale.FRANCE, it.size.width, it.size.height), "${it.look.label}, contenu %.0f dp".format(Locale.FRANCE, it.needed) +
                 if (it.needed > it.size.height) ", trop haut" else "")
         }
+        val exact = Alarm.exact(this@DiagnosticActivity)
+        line(if (exact) "Alarme précise, toutes les 5 minutes" else "Alarme imprécise : autorisation refusée", color(if (exact) R.color.vert else R.color.orange), top = 8)
+        line("Économiseur de batterie ${if (Alarm.saver(this@DiagnosticActivity)) "actif" else "inactif"}", color(R.color.texte_doux))
     }
 
-    private fun readings() = card("Dernières relectures") {
-        val exact = Alarm.exact(this@DiagnosticActivity)
-        line(if (exact) "Alarme précise, toutes les 5 minutes" else "Alarme imprécise : autorisation refusée", if (exact) GREEN else ORANGE)
-        line("Économiseur de batterie ${if (Alarm.saver(this@DiagnosticActivity)) "actif" else "inactif"}", GREY)
-        Journal(this@DiagnosticActivity).entries().forEach { e ->
-            pair("${moment(e.at, seconds = true)!!.removePrefix("aujourd'hui à ")}, ${e.causes.joinToString(" et ") { it.label }}",
-                if (e.changed.isEmpty()) "rien de nouveau" else e.changed.joinToString("\n") { app ->
-                    app.label + e.fields[app]?.let { " : ${it.joinToString()}" }.orEmpty()
-                }, if (e.changed.isEmpty()) GREY else WHITE)
+    private fun readings() = card("Historique") {
+        fold("relectures", "Dernières relectures") {
+            Journal(this@DiagnosticActivity).entries().forEach { e ->
+                pair("${moment(e.at, seconds = true)!!.removePrefix("aujourd'hui à ")}, ${e.causes.joinToString(" et ") { it.label }}",
+                    if (e.changed.isEmpty()) "rien de nouveau" else e.changed.joinToString("\n") { app ->
+                        app.label + e.fields[app]?.let { " : ${it.joinToString()}" }.orEmpty()
+                    }, color(if (e.changed.isEmpty()) R.color.texte_doux else R.color.texte))
+            }
         }
     }
 
@@ -138,43 +200,95 @@ class DiagnosticActivity : Activity() {
         stats.days().forEach { field(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANCE).format(it.date) + ", Centre ${it.version}", summary(it)) }
     }
 
-    private fun stateOf(s: SourceState): Pair<String, Int> = when {
-        !s.installed -> "Non installée" to GREY
-        !s.published -> "Installée, ne publie pas encore de ligne" to ORANGE
-        s.stale -> "Relecture ratée, ligne gardée de ${clock(s.memo.successAt)}" to ORANGE
-        s.reading == null -> "Lecture ratée" to RED
-        s.faults.isEmpty() -> "Lue, aucune anomalie" to GREEN
-        else -> "Lue, ${s.faults.size} anomalie${if (s.faults.size > 1) "s" else ""}" to ORANGE
+    private fun about() = card("À propos") {
+        line("Centre ${BuildConfig.VERSION_NAME}", color(R.color.texte_doux))
+        fold("certificat", "Certificat de signature (SHA-256)") {
+            line(PhoneFetcher.fingerprint(this@DiagnosticActivity, packageName) ?: "illisible", color(R.color.texte_doux), size = 12f, mono = true)
+        }
     }
 
-    /** Une carte et ce qu'elle contient. */
-    private inner class Card(private val view: LinearLayout) {
-        fun line(s: String, color: Int, top: Int = 2) = view.addView(text(s, 15f, color), margins(top = top))
+    private fun stateOf(s: SourceState): Pair<String, Int> = when {
+        !s.installed -> "Non installée" to color(R.color.texte_doux)
+        !s.published -> "Installée, ne publie pas encore de ligne" to color(R.color.orange)
+        s.stale -> "Relecture ratée, ligne gardée de ${clock(s.memo.successAt)}" to color(R.color.orange)
+        s.reading == null -> "Lecture ratée" to color(R.color.rouge)
+        s.faults.isEmpty() -> "Lue, aucune anomalie" to color(R.color.vert)
+        else -> "Lue, ${s.faults.size} anomalie${s(s.faults.size)}" to color(R.color.orange)
+    }
 
-        fun field(label: String, value: String) {
-            view.addView(text(label, 13f, GREY), margins(top = 10))
-            view.addView(text(value, 15f, WHITE).apply { setTextIsSelectable(true) })
+    /** Une carte, ou une partie repliable d'une carte, et ce qu'elle contient. */
+    private inner class Card(private val view: LinearLayout) {
+        fun line(s: String, color: Int, top: Int = 2, size: Float = 15f, bold: Boolean = false, mono: Boolean = false) =
+            view.addView(text(s, size, color, bold, mono).apply { if (mono) setTextIsSelectable(true) }, margins(top = top))
+
+        fun field(label: String, value: String, color: Int = color(R.color.texte)) {
+            view.addView(text(label, 13f, color(R.color.texte_doux)), margins(top = 10))
+            view.addView(text(value, 15f, color).apply { setTextIsSelectable(true) })
         }
 
         /** Libellé à gauche, valeur à droite : une ligne par précision. */
-        fun pair(label: String, value: String, color: Int = WHITE) {
+        fun pair(label: String, value: String, color: Int = color(R.color.texte)) {
             val row = LinearLayout(this@DiagnosticActivity)
             fun cell(v: TextView) = row.addView(v, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            cell(text(label, 14f, GREY))
+            cell(text(label, 14f, color(R.color.texte_doux)))
             cell(text(value, 14f, color).apply { gravity = Gravity.END; setTextIsSelectable(true) })
             view.addView(row, margins(top = 8))
         }
+
+        /** Texte touchable, haut d'au moins 48 dp. */
+        fun action(label: String, onClick: (TextView) -> Unit): TextView {
+            val v = text(label, 15f, color(R.color.accent)).apply {
+                minHeight = dp(48)
+                gravity = Gravity.CENTER_VERTICAL
+                setOnClickListener { onClick(this) }
+            }
+            view.addView(v, margins(top = 4))
+            return v
+        }
+
+        /** Partie repliée : construite tout de suite, montrée au toucher. */
+        fun fold(key: String, title: String, fill: Card.() -> Unit) {
+            val content = column()
+            Card(content).fill()
+            fun label() = (if (key in unfolded) "▾ " else "▸ ") + title
+            fun apply() { content.visibility = if (key in unfolded) View.VISIBLE else View.GONE }
+            action(label()) { header ->
+                if (!unfolded.remove(key)) unfolded.add(key)
+                header.text = label()
+                apply()
+            }
+            apply()
+            view.addView(content, margins())
+        }
     }
 
-    private fun card(title: String, fill: Card.() -> Unit) {
+    private fun card(title: String, dot: Int? = null, fill: Card.() -> Unit) {
         val view = column().apply {
             setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(0xFF1A2129.toInt()) }
+            background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setColor(color(R.color.carte)) }
         }
-        view.addView(text(title, 18f, WHITE, bold = true))
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        if (dot != null) head.addView(
+            View(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(dot) } },
+            LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(8) },
+        )
+        head.addView(text(title, 18f, color(R.color.texte), bold = true).apply { isAccessibilityHeading = true })
+        view.addView(head)
         Card(view).fill()
         cards.addView(view, margins(top = 12))
     }
+
+    private fun tone(tone: Tone): Int = color(
+        when (tone) {
+            Tone.GREEN -> R.color.vert
+            Tone.ORANGE -> R.color.orange
+            Tone.RED -> R.color.rouge
+            Tone.DIM -> R.color.texte_doux
+            Tone.NORMAL -> R.color.texte
+        },
+    )
+
+    private fun color(id: Int) = getColor(id)
 
     private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
@@ -194,11 +308,10 @@ class DiagnosticActivity : Activity() {
     companion object {
         private const val SUBTITLE = "Contrôles, précisions et mesures"
         private const val RELOAD = "Relire maintenant"
-        private const val WHITE = 0xFFFFFFFF.toInt()
-        private const val GREY = 0xFFA9B4C0.toInt()
-        private const val GREEN = 0xFF7DD69B.toInt()
-        private const val ORANGE = 0xFFF5B54A.toInt()
-        private const val RED = 0xFFF2647A.toInt()
+        private const val OPEN = "ouverts"
+        private const val MAX_WIDTH_DP = 600
+
+        private fun s(n: Int) = if (n > 1) "s" else ""
 
         private fun count(map: Map<App, Int>) = map.entries.sortedBy { it.key }.joinToString { "${it.key.label} ${it.value}" }
 

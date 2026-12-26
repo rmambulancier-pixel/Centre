@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Écran de Centre, thème clair. Le widget garde ses couleurs propres (maquette). -->
+<resources>
+    <color name="page">#FFF3F5F8</color>
+    <color name="carte">#FFFFFFFF</color>
+    <color name="texte">#FF12161B</color>
+    <color name="texte_doux">#FF525C69</color>
+    <color name="vert">#FF17703C</color>
+    <color name="orange">#FF8F5200</color>
+    <color name="rouge">#FFB3261E</color>
+    <color name="accent">#FF1B5CC0</color>
+</resources>
