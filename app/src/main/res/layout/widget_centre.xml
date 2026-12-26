@@ -39,7 +39,7 @@
             android:textSize="13sp" />
 
         <TextView
-            android:id="@+id/nombre"
+            android:id="@+id/etat"
             style="@style/Widget.Texte"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

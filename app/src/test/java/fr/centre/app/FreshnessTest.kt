@@ -59,6 +59,10 @@ class FreshnessTest {
     @Test fun `signaux inutiles en boucle, rythme ralenti`() {
         assertEquals(2_000L, Refresher.gap(4))
         assertEquals(60_000L, Refresher.gap(5))
+        assertEquals(5, Refresher.useless(4, signal = true, news = false, sinceLastSignal = 2_000))
+        assertEquals("nouveauté", 0, Refresher.useless(4, signal = true, news = true, sinceLastSignal = 2_000))
+        assertEquals("signaux espacés", 0, Refresher.useless(4, signal = true, news = false, sinceLastSignal = 400_000))
+        assertEquals("alarme", 4, Refresher.useless(4, signal = false, news = false, sinceLastSignal = 2_000))
     }
 
     @Test fun `alarme precise, sans reveil du telephone, puis annulee`() {
@@ -68,6 +72,7 @@ class FreshnessTest {
         val alarm = alarms.scheduledAlarms.single()
         assertEquals(AlarmManager.ELAPSED_REALTIME, alarm.type)
         assertEquals("précise", 0L, alarm.windowLengthMs)
+        assertTrue("admise par l'économiseur de batterie", alarm.isAllowWhileIdle)
         Alarm.cancel(ctx)
         assertTrue(alarms.scheduledAlarms.isEmpty())
     }

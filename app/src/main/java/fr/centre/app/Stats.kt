@@ -5,67 +5,79 @@ import android.os.SystemClock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-
-/** Les trois horloges du téléphone : l'heure affichée, le temps depuis le démarrage, et ce temps sans la veille. */
-data class Clock(
-    val wall: () -> Long = System::currentTimeMillis,
-    val elapsed: () -> Long = SystemClock::elapsedRealtime,
-    val uptime: () -> Long = SystemClock::uptimeMillis,
-)
+import kotlin.math.abs
 
 /** Compteurs d'une journée. Aucune valeur lue, aucun texte publié : des nombres seulement. */
 data class Day(
     val date: LocalDate,
+    /** Version de Centre mesurée : une mise à jour ouvre un nouveau compte, sans effacer le précédent. */
+    val version: String,
     val reads: Int = 0,
     val alarms: Int = 0,
-    /** Alarmes en retard de plus de 10 minutes alors que le téléphone était éveillé. */
-    val late: Int = 0,
-    /** Alarmes en retard de plus de 10 minutes que la veille du téléphone explique. */
-    val asleep: Int = 0,
-    /** Pire retard téléphone éveillé, en minutes. */
+    /** Alarmes reçues pendant que l'économiseur de batterie était actif. */
+    val saver: Int = 0,
+    val opened: Int = 0,
+    /** Ouvertures de Centre où le widget datait de plus de [Stats.OLD_MS]. */
+    val old: Int = 0,
+    /** Âge du widget à l'ouverture, au pire, en minutes. */
     val worst: Int = 0,
     val failures: Map<App, Int> = emptyMap(),
 )
 
-/** Première relecture depuis le démarrage du téléphone : sans ouvrir Centre, elle ne doit pas être « à la main ». */
+/** Première relecture depuis le démarrage du téléphone : sans ouvrir Centre, elle ne doit pas venir de l'ouverture. */
 data class Boot(val at: Long, val firstRead: Long, val cause: Cause, val observed: Boolean)
 
-/** Mesures sur [DAYS] jours, pour juger la fraîcheur sur la durée et non sur la dernière heure. */
-class Stats(ctx: Context, private val clock: Clock = Clock(), private val zone: () -> ZoneId = ZoneId::systemDefault) {
+/**
+ * Mesures sur [DAYS] jours, par jour et par version de Centre.
+ *
+ * Le retard d'une alarme ne dit rien d'utile : écran éteint, Android la retient exprès jusqu'au rallumage. Ce qui compte
+ * est l'âge du widget quand Mickaël le regarde, donc à l'ouverture de Centre.
+ */
+class Stats(
+    ctx: Context,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val sinceBoot: () -> Long = SystemClock::elapsedRealtime,
+    private val zone: () -> ZoneId = ZoneId::systemDefault,
+    private val version: String = BuildConfig.VERSION_NAME,
+) {
     private val prefs = ctx.getSharedPreferences("mesures", Context.MODE_PRIVATE)
 
-    private fun date(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone()).toLocalDate()
+    fun days(): List<Day> = synchronized(LOCK) { prefs.getString("jours", "").orEmpty().lines().mapNotNull(::parse) }
 
-    fun days(): List<Day> = synchronized(LOCK) {
-        prefs.getString("jours", "").orEmpty().lines().mapNotNull(::parse)
+    fun alarm(saver: Boolean) = today { it.copy(alarms = it.alarms + 1, saver = it.saver + if (saver) 1 else 0) }
+
+    /** [previous] : heure de la relecture précédente, celle dont le widget montrait le résultat. */
+    fun read(causes: List<Cause>, states: List<SourceState>, previous: Long?) {
+        boot(causes.first())
+        val age = if (Cause.OUVERTURE in causes && previous != null) (now() - previous).coerceAtLeast(0) else null
+        today { d ->
+            val failed = states.filter { it.installed && (it.stale || it.reading == null) }.map { it.app }
+            d.copy(
+                reads = d.reads + 1,
+                opened = d.opened + if (age != null) 1 else 0,
+                old = d.old + if (age != null && age > OLD_MS) 1 else 0,
+                worst = maxOf(d.worst, ((age ?: 0) / 60_000).toInt()),
+                failures = failed.fold(d.failures) { map, app -> map + (app to (map[app] ?: 0) + 1) },
+            )
+        }
     }
 
-    private fun today(change: (Day) -> Day) {
-        val date = date(clock.wall())
+    private fun today(change: (Day) -> Day) = synchronized(LOCK) {
+        val date = Instant.ofEpochMilli(now()).atZone(zone()).toLocalDate()
         val all = days()
-        val day = change(all.firstOrNull { it.date == date } ?: Day(date))
-        val kept = (listOf(day) + all.filter { it.date != date }).sortedByDescending { it.date }
-            .filter { it.date > date.minusDays(DAYS) }
+        val (current, others) = all.partition { it.date == date && it.version == version }
+        val day = change(current.firstOrNull() ?: Day(date, version))
+        val kept = (listOf(day) + others).sortedByDescending { it.date }.filter { it.date > date.minusDays(DAYS) }
         prefs.edit().putString("jours", kept.joinToString("\n", transform = ::write)).apply()
     }
 
-    fun read(causes: List<Cause>, states: List<SourceState>) = synchronized(LOCK) {
-        val now = clock.wall()
-        val bootAt = now - clock.elapsed()
-        // L'heure du démarrage est déduite : une petite correction d'horloge ne fait pas un nouveau démarrage.
+    private fun boot(cause: Cause) = synchronized(LOCK) {
+        val at = now() - sinceBoot()
         val known = boot()
-        if (known == null || kotlin.math.abs(known.at - bootAt) >= 2 * 60_000) {
-            // Sans démarrage déjà noté, les mesures viennent de commencer : ce démarrage-là n'a pas été observé.
-            prefs.edit().putString("demarrage", "$bootAt|$now|${causes.first().name}|${known != null}").apply()
-        }
-        today { d ->
-            var failures = d.failures
-            states.filter { it.installed }.forEach { s ->
-                // Ligne gardée ou rien à lire : cette relecture-ci a échoué.
-                if (s.stale || s.reading == null) failures = failures.plusOne(s.app)
-            }
-            d.copy(reads = d.reads + 1, failures = failures)
-        }
+        // L'heure du démarrage est déduite : une petite correction d'horloge ne fait pas un nouveau démarrage.
+        if (known != null && abs(known.at - at) < 2 * 60_000) return@synchronized
+        // Sans démarrage déjà noté, les mesures viennent de commencer : ce démarrage-là n'a pas été observé.
+        prefs.edit().putString("demarrage", "$at|${now()}|${cause.name}|${known != null}").apply()
     }
 
     fun boot(): Boot? = runCatching {
@@ -73,59 +85,22 @@ class Stats(ctx: Context, private val clock: Clock = Clock(), private val zone: 
         Boot(p[0].toLong(), p[1].toLong(), Cause.valueOf(p[2]), p.getOrNull(3) == "true")
     }.getOrNull()
 
-    /** Une alarme vient d'être posée pour dans [delayMs]. */
-    fun armed(delayMs: Long) = synchronized(LOCK) {
-        prefs.edit().putLong("poseeA", clock.elapsed()).putLong("poseeAUptime", clock.uptime()).putLong("delai", delayMs).apply()
-    }
-
-    /**
-     * Compte l'alarme en attente si son heure est passée : quand elle arrive, ou juste avant d'être remplacée par la suivante
-     * (une alarme très en retard ne doit pas disparaître des mesures). Le temps passé en veille est la différence entre les
-     * deux horloges ; ce qui reste du retard s'est écoulé téléphone éveillé.
-     */
-    fun settle() = synchronized(LOCK) {
-        val armedAt = prefs.getLong("poseeA", -1)
-        if (armedAt < 0) return@synchronized
-        val elapsed = clock.elapsed() - armedAt
-        // Négatif : le téléphone a redémarré, l'alarme n'existe plus.
-        if (elapsed < 0) return@synchronized forget()
-        val delay = prefs.getLong("delai", 0)
-        if (elapsed < delay) return@synchronized
-        val late = elapsed - delay
-        val slept = (elapsed - (clock.uptime() - prefs.getLong("poseeAUptime", 0))).coerceAtLeast(0)
-        val awakeLate = (late - slept).coerceAtLeast(0)
-        today { d ->
-            d.copy(
-                alarms = d.alarms + 1,
-                late = d.late + if (awakeLate > LATE_MS) 1 else 0,
-                asleep = d.asleep + if (awakeLate <= LATE_MS && late > LATE_MS) 1 else 0,
-                worst = maxOf(d.worst, (awakeLate / 60_000).toInt()),
-            )
-        }
-        forget()
-    }
-
-    fun forget() = prefs.edit().remove("poseeA").remove("poseeAUptime").remove("delai").apply()
-
-    private fun Map<App, Int>.plusOne(app: App) = this + (app to (this[app] ?: 0) + 1)
-
-    private fun write(d: Day) = listOf(d.date, d.reads, d.alarms, d.late, d.asleep, d.worst, write(d.failures)).joinToString("|")
-
-    private fun write(map: Map<App, Int>) = map.entries.joinToString(",") { "${it.key.name}:${it.value}" }
-
-    private fun counts(text: String) = text.split(",").filter { it.isNotEmpty() }.associate {
-        val (app, n) = it.split(":")
-        App.valueOf(app) to n.toInt()
-    }
+    private fun write(d: Day) = listOf(
+        d.date, d.reads, d.alarms, d.saver, d.opened, d.old, d.worst, d.failures.entries.joinToString(",") { "${it.key.name}:${it.value}" }, d.version,
+    ).joinToString("|")
 
     private fun parse(line: String): Day? = runCatching {
         val p = line.split("|")
-        Day(LocalDate.parse(p[0]), p[1].toInt(), p[2].toInt(), p[3].toInt(), p[4].toInt(), p[5].toInt(), counts(p[6]))
+        val n = p.subList(1, 7).map(String::toInt)
+        val failures = p[7].split(",").filter { it.isNotEmpty() }.associate { App.valueOf(it.substringBefore(':')) to it.substringAfter(':').toInt() }
+        // La 0.5.0 n'écrivait pas sa version.
+        Day(LocalDate.parse(p[0]), p.getOrNull(8) ?: "0.5.0", n[0], n[1], n[2], n[3], n[4], n[5], failures)
     }.getOrNull()
 
     companion object {
         const val DAYS = 7L
-        const val LATE_MS = 10 * 60_000L
+        /** Une alarme toutes les 5 minutes, plus le temps de lire. */
+        const val OLD_MS = 6 * 60_000L
         private val LOCK = Any()
     }
 }

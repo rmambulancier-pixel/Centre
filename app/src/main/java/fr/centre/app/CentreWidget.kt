@@ -10,15 +10,18 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.SizeF
-import java.util.concurrent.Executors
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 
 class CentreWidget : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Alarm.ACTION) {
-            Stats(context).settle()
+            Stats(context).alarm(Alarm.saver(context))
             refresh(context, Cause.ALARME)
         } else super.onReceive(context, intent)
     }
@@ -31,10 +34,7 @@ class CentreWidget : AppWidgetProvider() {
 
     override fun onDisabled(context: Context) = Alarm.cancel(context)
 
-    private fun refresh(context: Context, cause: Cause) {
-        val pending = goAsync()
-        Refresher.request(context, cause) { pending?.finish() }
-    }
+    private fun refresh(context: Context, cause: Cause) = Refresher.fromReceiver(context, cause, goAsync())
 
     companion object {
         fun ids(ctx: Context): IntArray =
@@ -61,8 +61,7 @@ class CentreWidget : AppWidgetProvider() {
 class SignalReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION) return
-        val pending = goAsync()
-        Refresher.request(context, Cause.SIGNAL) { pending?.finish() }
+        Refresher.fromReceiver(context, Cause.SIGNAL, goAsync())
     }
 
     companion object { const val ACTION = "fr.centre.app.action.REFRESH" }
@@ -70,28 +69,26 @@ class SignalReceiver : BroadcastReceiver() {
 
 /**
  * Filet de sécurité quand aucun signal n'arrive. L'alarme ne réveille pas le téléphone : écran éteint, elle attend, puis
- * part quand il se rallume. Elle est précise : une alarme ordinaire peut partir jusqu'à une heure après l'heure demandée,
- * même écran allumé (constaté en 0.3.0). Elle est reposée après chaque relecture, et seulement si un widget est posé.
+ * part quand il se rallume. Elle est précise : une alarme ordinaire peut partir une heure après l'heure demandée (constaté
+ * en 0.3.0). Elle est admise en veille : sinon l'économiseur de batterie la bloque sans limite, jusqu'à ce que Centre soit
+ * ouvert (constaté en 0.4.1). Reposée après chaque relecture, et seulement si un widget est posé.
  */
 object Alarm {
     const val ACTION = "fr.centre.app.action.ALARME"
     const val DELAY_MS = 5 * 60_000L
 
     fun next(ctx: Context) {
-        val stats = Stats(ctx)
-        stats.settle()
         val at = SystemClock.elapsedRealtime() + DELAY_MS
-        stats.armed(DELAY_MS)
-        if (exact(ctx)) manager(ctx).setExact(AlarmManager.ELAPSED_REALTIME, at, intent(ctx))
-        else manager(ctx).set(AlarmManager.ELAPSED_REALTIME, at, intent(ctx))
+        if (exact(ctx)) manager(ctx).setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME, at, intent(ctx))
+        else manager(ctx).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME, at, intent(ctx))
     }
 
-    fun cancel(ctx: Context) {
-        Stats(ctx).forget()
-        manager(ctx).cancel(intent(ctx))
-    }
+    fun cancel(ctx: Context) = manager(ctx).cancel(intent(ctx))
 
     fun exact(ctx: Context) = manager(ctx).canScheduleExactAlarms()
+
+    /** Économiseur de batterie actif. */
+    fun saver(ctx: Context) = ctx.getSystemService(PowerManager::class.java).isPowerSaveMode
 
     private fun manager(ctx: Context) = ctx.getSystemService(AlarmManager::class.java)
 
@@ -102,7 +99,7 @@ object Alarm {
 
 typealias Outcome = Result<Pair<List<SourceState>, List<Fit>>>
 
-/** Une relecture à la fois : lecture hors du fil principal, puis dessin de chaque widget posé. */
+/** Une relecture à la fois : lecture et dessin de chaque widget posé, hors du fil principal. */
 object Refresher {
     /**
      * Écart minimal entre deux relectures. Après plusieurs signaux de suite sans rien de nouveau, il s'allonge : une
@@ -110,10 +107,41 @@ object Refresher {
      */
     internal fun gap(uselessSignals: Int) = if (uselessSignals < 5) 2_000L else 60_000L
 
+    /** Signaux de suite sans rien de nouveau à l'écran. Une pause de 5 minutes remet à zéro : ce n'était pas une boucle. */
+    internal fun useless(count: Int, signal: Boolean, news: Boolean, sinceLastSignal: Long) = when {
+        news || sinceLastSignal > 5 * 60_000 -> 0
+        signal -> count + 1
+        else -> count
+    }
+
+    /** Au-delà, un récepteur est rendu à Android avant la fin : trop longtemps ouvert, il passe pour un blocage. */
+    internal const val HOLD_MS = 9_000L
+
     @Volatile private var uselessSignals = 0
-    private val worker = Executors.newSingleThreadExecutor()
+    private var lastSignal = 0L
     private val main = Handler(Looper.getMainLooper())
     private var queue: Coalescer<Outcome>? = null
+    private var thread: HandlerThread? = null
+
+    /** Fil de travail avec file de messages, pour pouvoir y créer les vues mesurées. */
+    private fun worker(): Handler {
+        val t = thread?.takeIf { it.isAlive } ?: HandlerThread("centre").apply { start() }.also { thread = it }
+        return Handler(t.looper)
+    }
+
+    /** [finish] appelé une seule fois : par la fonction rendue, ou après [HOLD_MS] si le travail tarde. */
+    internal fun bounded(finish: () -> Unit, later: (Long, () -> Unit) -> Unit): () -> Unit {
+        var open = true
+        val once = { if (open) { open = false; finish() } }
+        later(HOLD_MS, once)
+        return once
+    }
+
+    /** Relecture demandée par un récepteur. Une relecture retardée (signaux en boucle) ne le garde pas ouvert. */
+    fun fromReceiver(context: Context, cause: Cause, pending: BroadcastReceiver.PendingResult?) {
+        val done = bounded({ pending?.finish() }) { ms, job -> main.postDelayed(job, ms) }
+        request(context, cause) { done() }
+    }
 
     /** À appeler du fil principal. [done] est toujours appelé, sur ce même fil. */
     fun request(context: Context, cause: Cause, done: (Outcome) -> Unit) {
@@ -125,35 +153,40 @@ object Refresher {
     }
 
     private fun read(ctx: Context, causes: List<Cause>, finished: (Outcome) -> Unit) {
-        worker.execute {
+        worker().post {
             // Heure du début : celle qui dit avec quel retard la demande est servie.
             val at = System.currentTimeMillis()
-            val store = PrefsStore(ctx)
             val states = runCatching {
-                val before = App.entries.associateWith { store.get(it).doc?.let { d -> line(it, d) } }
-                Sources(PhoneFetcher(ctx), store).readAll().also { after ->
-                    val changed = after.filter { s -> s.memo.doc?.let { line(s.app, it) } != before[s.app] }.map { it.app }
-                    if (changed.isNotEmpty()) uselessSignals = 0 else if (Cause.SIGNAL in causes) uselessSignals++
-                    val fields = after.filter { it.app in changed }.associate { s ->
-                        s.app to differences(before[s.app], s.memo.doc?.let { line(s.app, it) })
-                    }
-                    Journal(ctx).add(Entry(at, causes, changed, fields))
-                    Stats(ctx).read(causes, after)
-                }
+                val fetcher = PhoneFetcher(ctx)
+                val sources = Sources(fetcher, PrefsStore(ctx))
+                val before = Lines.of(sources.remembered()).associateBy { it.app }
+                sources.readAll().also { after -> note(ctx, at, causes, before, after, fetcher) }
             }
-            main.post { finished(states.mapCatching { it to draw(ctx, it) }) }
+            val outcome = states.mapCatching { it to draw(ctx, it) }
+            main.post { finished(outcome) }
         }
     }
 
-    /** Contenu affichable, sans l'heure de publication : elle change à chaque lecture. */
-    private fun line(app: App, doc: String): Reading? = (Contract.parse(app, doc) as? Parsed.Ok)?.reading
+    /** Tient les journaux : ce qui a changé à l'écran, l'âge du widget, les anomalies. */
+    private fun note(ctx: Context, at: Long, causes: List<Cause>, before: Map<App, Line>, after: List<SourceState>, fetcher: PhoneFetcher) {
+        val lines = Lines.of(after).associateBy { it.app }
+        val fields = App.entries.associateWith { differences(before[it], lines[it]) }.filterValues { it.isNotEmpty() }
+        val signal = Cause.SIGNAL in causes
+        uselessSignals = useless(uselessSignals, signal, fields.isNotEmpty(), at - lastSignal)
+        if (signal) lastSignal = at
+        val journal = Journal(ctx)
+        Stats(ctx).read(causes, after, previous = journal.entries().firstOrNull()?.at)
+        journal.add(Entry(at, causes, fields.keys.toList(), fields))
+        FaultLog(ctx).record(at, after.associate { it.app to it.faults }, fetcher::version)
+    }
 
     private fun draw(ctx: Context, states: List<SourceState>): List<Fit> {
         val ids = CentreWidget.ids(ctx)
         if (ids.isEmpty()) return emptyList()
         Alarm.next(ctx)
         val manager = AppWidgetManager.getInstance(ctx)
-        val renderer = WidgetRenderer(ctx)
+        val time = DateTimeFormatter.ofPattern("HH'h'mm").format(LocalTime.now())
+        val renderer = WidgetRenderer(ctx, Lines.stamp(states, time))
         val lines = Lines.of(states)
         return ids.flatMap { id ->
             val (views, fits) = renderer.render(lines, CentreWidget.sizes(manager.getAppWidgetOptions(id)))

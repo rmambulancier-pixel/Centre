@@ -1,6 +1,7 @@
 package fr.centre.app
 
 import android.content.ContentProvider
+import android.app.ApplicationExitInfo
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageInfo
@@ -27,7 +28,7 @@ import java.io.File
 
 /** Lecture par le vrai code Android, avec de fausses sources, et rendu de l'écran. Valeurs inventées. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "fr-w443dp-h986dp-390dpi")
+@Config(sdk = [37], qualifiers = "fr-w443dp-h986dp-390dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PhoneTest {
     private val ctx: Context = RuntimeEnvironment.getApplication()
@@ -113,29 +114,64 @@ class PhoneTest {
         App.entries.map { it.cert }.forEach { assertTrue(it.matches(Regex("[0-9A-F]{64}"))) }
     }
 
-    @Test fun `ecran de diagnostic, rendu en image`() {
-        install(App.MESHEURES) { row("""{"version":1,"principal":"Travail · 8h00 → 16h00","statut":"Demain · Repos","ton":"normal",
-            "barres":[{"libelle":"Sem.","valeur":"20h00 / 48h00","pourcent":42,"ton":"vert"}]}""") }
+    @Test fun `ecran de Centre, rendu en image`() = screen("ecran-clair")
+
+    @Test @Config(qualifiers = "fr-w443dp-h986dp-night-390dpi")
+    fun `ecran de Centre en theme sombre`() = screen("ecran-sombre")
+
+    private fun screen(name: String) {
         val activity = Robolectric.buildActivity(DiagnosticActivity::class.java).setup().get()
         val t = System.currentTimeMillis()
-        fun ok(app: App, main: String, status: String, stale: Boolean = false) =
-            SourceState(app, true, true, Reading(main, status, Tone.NORMAL, emptyList(), null), stale, Memo("", t - 600_000, if (stale) t else 0, if (stale) "aucune réponse en 8 secondes" else ""))
-        activity.show(listOf(
-            ok(App.MESHEURES, "Travail · 8h00 → 16h00", "Demain · Repos"),
-            SourceState(App.ETAL, true, false, null, false, Memo(failureAt = t, failure = "cette version ne publie pas de ligne")),
-            SourceState(App.MONEYPILOT, true, true, null, false, Memo(failureAt = t, failure = "accès refusé par l'application")),
-            ok(App.COFFRE, "Délai dans 4 jours", "J-4", stale = true),
-        ), App.entries.associateWith { "1.0-test" }, listOf(Fit(android.util.SizeF(402f, 338f), Look.SERREE, 320f, 1f)),
-            listOf(Entry(t, listOf(Cause.SIGNAL), listOf(App.COFFRE)), Entry(t - 300_000, listOf(Cause.ALARME), emptyList())))
+        fun ok(app: App, r: Reading, stale: Boolean = false) =
+            SourceState(app, true, true, r, stale, Memo("", t - 600_000, if (stale) t else 0, if (stale) "aucune réponse en 2 essais de 4 secondes" else ""))
+        val states = listOf(
+            ok(App.MESHEURES, Reading("Repos", "Reprise lundi · 8h00", Tone.NORMAL, listOf(Bar("Sem.", "20h00 / 48h00", 42, Tone.GREEN)), dataAt = t - 900_000,
+                details = listOf(Detail("Quatorzaine", "5 au 18 janvier", Tone.NORMAL), Detail("Heures travaillées", "20h00", Tone.NORMAL), Detail("Congés comptés à part", "14h00", Tone.ORANGE)),
+                faults = listOf("une barre sur 2 absente"))),
+            ok(App.ETAL, Reading("Ventes du mois : 95,00 € net", "Aucun colis à déposer", Tone.GREEN, emptyList(), Profit("Bénéfice net du mois 57,5 %", Tone.GREEN))),
+            ok(App.MONEYPILOT, Reading("18 €/j sûr · 420 € dispo", "Relevé il y a 12 min", Tone.NORMAL, emptyList())),
+            ok(App.COFFRE, Reading("Délai dans 4 jours", "J-4", Tone.ORANGE, emptyList()), stale = true),
+        )
+        val log = FaultLog(ctx)
+        log.record(t - 86_400_000, mapOf(App.MESHEURES to listOf("barres absentes"))) { "0.9-test" }
+        log.record(t - 300_000, emptyMap()) { null }
+        log.record(t, states.associate { it.app to it.faults }) { "1.0-test" }
+        Journal(ctx).add(Entry(t - 300_000, listOf(Cause.ALARME), emptyList()))
+        Journal(ctx).add(Entry(t, listOf(Cause.SIGNAL), listOf(App.COFFRE), mapOf(App.COFFRE to listOf("titre"))))
+        activity.show(states, App.entries.associateWith { "1.0-test" }, listOf(Fit(android.util.SizeF(402f, 338f), Look.SERREE, 320f, 1f)))
         val all = texts(activity.window.decorView)
-        listOf("Relecture ratée", "accès refusé", "ne publie pas encore", "lecture autorisée").forEach { w -> assertTrue(w, all.any { w in it }) }
+        listOf("2 anomalies en ce moment", "Terminées, 7 jours gardés", "MesHeures 0.9-test", "Relecture ratée", "Lue, aucune anomalie", "Congés comptés à part",
+            "Relevé il y a 12 min", "heure non publiée", "Économiseur de batterie inactif").forEach { w -> assertTrue("$w absent de $all", all.any { w in it }) }
+        val report = activity.report!!
+        listOf("Rapport de Centre", "Coffre 1.0-test : relecture ratée", "MesHeures", "barre sur 2 absente", "titre")
+            .forEach { w -> assertTrue("$w absent de $report", w in report) }
+        // Le rapport se colle dans une discussion : aucune valeur ni texte publié par une source.
+        listOf("Repos", "Reprise lundi", "20h00", "95,00", "57,5", "420", "Délai", "J-4", "Quatorzaine", "14h00")
+            .forEach { w -> assertFalse("$w dans le rapport", w in report) }
         val v = activity.findViewById<View>(R.id.sources).parent as View
         v.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
         v.layout(0, 0, v.measuredWidth, v.measuredHeight)
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
-        Canvas(b).apply { drawColor(0xFF0F1419.toInt()); v.draw(this) }
+        Canvas(b).apply { drawColor(activity.getColor(R.color.page)); v.draw(this) }
         File("build/apercus").mkdirs()
-        File("build/apercus/diagnostic.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File("build/apercus/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun `arrets anormaux seuls retenus`() {
+        assertEquals("trop de mémoire, arrêté par Android", Exits.label(ApplicationExitInfo.REASON_OTHER, "MemoryLimiter:AnonSwap"))
+        assertEquals("trop de mémoire, arrêté par Android", Exits.label(ApplicationExitInfo.REASON_MEMORY_LIMITER, null))
+        assertEquals("bloqué, arrêté par Android", Exits.label(ApplicationExitInfo.REASON_ANR, null))
+        assertEquals("plantage", Exits.label(ApplicationExitInfo.REASON_CRASH, null))
+        assertNull(Exits.label(ApplicationExitInfo.REASON_USER_REQUESTED, null))
+        assertNull(Exits.label(ApplicationExitInfo.REASON_LOW_MEMORY, "autre"))
+    }
+
+    @Test fun `un recepteur est libere une seule fois, au plus tard au delai`() {
+        var finished = 0
+        var late: (() -> Unit)? = null
+        val done = Refresher.bounded({ finished++ }) { ms, job -> assertEquals(Refresher.HOLD_MS, ms); late = job }
+        late!!(); done(); late!!()
+        assertEquals(1, finished)
     }
 
     private fun texts(v: View): List<String> = when (v) {

@@ -97,8 +97,7 @@ class SourcesTest {
         val bars = ""","barres":[{"libelle":"Sem.","valeur":"a"},{"libelle":"B","valeur":"b","pourcent":140,"ton":"rouge"},
             {"libelle":"C","valeur":"c","pourcent":5},{"libelle":"D","valeur":"d","pourcent":6}]"""
         answers[App.MESHEURES] = doc("Travail", more = bars)
-        val rejected = (Contract.parse(App.MESHEURES, (answers.getValue(App.MESHEURES) as Fetched.Doc).json) as Parsed.Ok).reading.rejected
-        assertEquals(listOf("Sem. : pourcentage absent ou invalide"), rejected)
+        assertEquals(listOf("barre Sem. : pourcentage absent ou invalide"), sources.readAll().first().faults)
         assertEquals(listOf(Bar("B", "b", 100, Tone.RED), Bar("C", "c", 5, Tone.NORMAL)), lines().single().bars)
     }
 
@@ -117,5 +116,119 @@ class SourcesTest {
         assertEquals(Lines.NO_BUDGET, lines().single().main)
         answers[App.MONEYPILOT] = Fetched.Failed("accès refusé")
         assertEquals(Lines.UNREADABLE, lines().single().main)
+    }
+
+    private val week = ""","barres":[{"libelle":"Sem.","valeur":"12h00 / 48h00","pourcent":25},{"libelle":"Quat.","valeur":"≈35h30 / 70h00","pourcent":51}]"""
+    private fun faults(app: App, d: Fetched): List<String> { answers[app] = d; return sources.readAll().first { it.app == app }.faults }
+
+    @Test fun `source conforme, aucune anomalie, heure de lecture dans l'en-tete`() {
+        assertEquals(emptyList<String>(), faults(App.MESHEURES, doc("Repos", more = week)))
+        assertEquals(Stamp("lu à 10h00"), Lines.stamp(sources.readAll(), "10h00"))
+    }
+
+    @Test fun `barres de MesHeures absentes ou incoherentes, signalees`() {
+        assertEquals(listOf("barres absentes"), faults(App.MESHEURES, doc("En service depuis 6h00")))
+        assertEquals(listOf("une barre sur 2 absente"), faults(App.MESHEURES, doc("x", more = ""","barres":[{"libelle":"Sem.","valeur":"a","pourcent":3}]""")))
+        assertEquals(listOf("barre Quat. : remplissage différent de sa valeur"), faults(App.MESHEURES, doc("x", more = week.replace("51", "60"))))
+        assertEquals(emptyList<String>(), faults(App.ETAL, doc("Ventes")))
+    }
+
+    @Test fun `depassement, barre pleine sans anomalie`() {
+        assertEquals(emptyList<String>(), faults(App.MESHEURES, doc("x", more = week.replace("≈35h30", "84h00").replace("51", "120"))))
+    }
+
+    @Test fun `lecture ratee, anomalie avec sa raison, en-tete orange`() {
+        assertEquals(listOf("refus"), faults(App.COFFRE, Fetched.Failed("refus")))
+        assertEquals(Stamp("1 anomalie", alert = true), Lines.stamp(sources.readAll(), "10h00"))
+        faults(App.ETAL, Fetched.NoProvider)
+        assertEquals("2 anomalies", Lines.stamp(sources.readAll(), "10h00")!!.text)
+        App.entries.forEach { answers[it] = Fetched.NotInstalled }
+        assertNull(Lines.stamp(sources.readAll(), "10h00"))
+    }
+
+    @Test fun `part lue dans la valeur, seulement si elle a la bonne forme`() {
+        assertEquals(50.0, Contract.share("24h00 / 48h")!!, 0.01)
+        assertEquals(25.0, Contract.share("10,5 € / 42 €")!!, 0.01)
+        listOf("31h15", "a / b", "3 / 0", "1 / 2 / 3", "").forEach { assertNull(it, Contract.share(it)) }
+    }
+
+    @Test fun `donnees d'un jour passe dites sur la ligne, donnees du jour non`() {
+        fun day(d: String): java.time.LocalDate? { answers[App.MONEYPILOT] = doc("10 €/j", more = ""","donneesDu":"$d""""); return Lines.of(sources.readAll(), now, paris).single().dataDay }
+        assertEquals(java.time.LocalDate.of(2026, 1, 17), day("2026-01-17T23:59:00+01:00"))
+        assertNull(day("2026-01-18T00:01:00+01:00"))
+        assertNull("minuit à Paris, pas ailleurs", day("2026-01-17T23:30:00Z"))
+    }
+
+    @Test fun `date des donnees illisible ou future, ignoree et signalee`() {
+        assertEquals(listOf("date des données illisible"), faults(App.ETAL, doc("x", more = ""","donneesDu":"hier"""")))
+        assertEquals(listOf("date des données dans le futur"), faults(App.ETAL, doc("x", more = ""","donneesDu":"2026-01-18T12:00:00+01:00"""")))
+        assertNull(sources.readAll().first { it.app == App.ETAL }.reading!!.dataAt)
+    }
+
+    @Test fun `details affiches, jamais enregistres`() {
+        answers[App.MONEYPILOT] = doc("10 €/j", more = ""","details":[{"libelle":"Horizon","valeur":"31 janvier"},{"libelle":"Vide"}]""")
+        val s = sources.readAll().first { it.app == App.MONEYPILOT }
+        assertEquals(listOf(Detail("Horizon", "31 janvier", Tone.NORMAL)), s.reading!!.details)
+        assertEquals(listOf("détail sans libellé ou sans valeur"), s.faults)
+        assertFalse(memory[App.MONEYPILOT]!!.doc!!.contains("Horizon"))
+        assertTrue(sources.remembered().first { it.app == App.MONEYPILOT }.reading!!.details.isEmpty())
+    }
+
+    @Test fun `changement a l'ecran seulement, un statut masque ne compte pas`() {
+        answers[App.ETAL] = doc("Ventes", more = ""","benefice":{"texte":"Bénéfice 40 %","ton":"vert"}""")
+        answers[App.MONEYPILOT] = doc("10 €/j", "il y a 2 min")
+        sources.readAll()
+        answers[App.MONEYPILOT] = doc("10 €/j", "il y a 7 min")
+        fun diff(): List<String> {
+            val before = Lines.of(sources.remembered(), now, paris).last()
+            return differences(before, Lines.of(sources.readAll(), now, paris).last())
+        }
+        assertEquals(emptyList<String>(), diff())
+        answers[App.MONEYPILOT] = doc("11 €/j", "il y a 9 min")
+        assertEquals(listOf("titre"), diff())
+    }
+
+    @Test fun `ligne illisible, ni nouveaute ni disparition a repetition`() {
+        val grey = Line(App.COFFRE, Lines.UNREADABLE, "", Tone.DIM, muted = true)
+        assertEquals(emptyList<String>(), differences(null, grey))
+        assertEquals(emptyList<String>(), differences(grey, grey))
+        assertEquals(listOf("ligne apparue"), differences(grey, grey.copy(main = "Délai", muted = false)))
+    }
+
+    @Test fun `date des donnees avec decalage, en UTC ou avec le nom du fuseau`() {
+        val at = ZonedDateTime.of(2026, 1, 18, 9, 5, 0, 0, paris).toInstant().toEpochMilli()
+        listOf("2026-01-18T09:05:00+01:00", "2026-01-18T08:05:00.000Z", "2026-01-18T09:05+01:00", "2026-01-18T09:05:00+01:00[Europe/Paris]").forEach {
+            assertEquals(it, emptyList<String>(), faults(App.COFFRE, doc("Recours à déposer", "J-4", more = ""","donneesDu":"$it"""")))
+            assertEquals(it, at, sources.readAll().first { s -> s.app == App.COFFRE }.reading!!.dataAt)
+        }
+    }
+
+    @Test fun `Coffre, details de meme libelle gardes tous les deux, date absente sans anomalie`() {
+        val d = """{"libelle":"Sous 7 jours","valeur":"2 échéances","ton":"orange"},{"libelle":"Audience","valeur":"20 janvier"},{"libelle":"Audience","valeur":"27 janvier"}"""
+        assertEquals(emptyList<String>(), faults(App.COFFRE, doc("Audience, 1 autre", "J-2", more = ""","details":[$d]""")))
+        val r = sources.readAll().first { it.app == App.COFFRE }.reading!!
+        assertEquals(listOf("2 échéances", "20 janvier", "27 janvier"), r.details.map { it.value })
+        assertNull(r.dataAt)
+    }
+
+    @Test fun `Coffre, donnees de la veille dites de minuit a la premiere analyse, puis plus rien`() {
+        fun read(time: ZonedDateTime, data: String): Pair<Line, List<String>> {
+            now = time.toInstant().toEpochMilli()
+            answers[App.COFFRE] = doc("Recours à déposer", "J-4", "orange", ""","donneesDu":"$data"""")
+            val before = Lines.of(sources.remembered(), now, paris).firstOrNull()
+            val after = Lines.of(sources.readAll(), now, paris).single()
+            return after to differences(before, after)
+        }
+        val midnight = ZonedDateTime.of(2026, 1, 18, 0, 0, 0, 0, paris)
+        assertNull(read(midnight.minusMinutes(5), "2026-01-17T23:10:00+01:00").first.dataDay)
+        val (line, _) = read(midnight.plusMinutes(3), "2026-01-17T23:10:00+01:00")
+        assertEquals(java.time.LocalDate.of(2026, 1, 17), line.dataDay)
+        // Signal de Coffre après sa première analyse du jour : seule la date change, et la mention disparaît.
+        val (next, changed) = read(midnight.plusMinutes(65), "2026-01-18T01:04:00+01:00")
+        assertNull(next.dataDay)
+        assertEquals(listOf("jour des données"), changed)
+        // Analyse arrêtée dans la journée : rien le jour même, mention dès le lendemain, et elle reste.
+        assertNull(read(midnight.plusHours(20), "2026-01-18T09:00:00+01:00").first.dataDay)
+        listOf(25L, 32L, 60L).forEach { assertEquals(java.time.LocalDate.of(2026, 1, 18), read(midnight.plusHours(it), "2026-01-18T09:00:00+01:00").first.dataDay) }
     }
 }
