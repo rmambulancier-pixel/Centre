@@ -5,9 +5,12 @@ import android.content.pm.PackageManager
 import android.content.pm.PackageManager.PackageInfoFlags
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
 import java.security.MessageDigest
 import java.util.concurrent.ExecutionException
-import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
@@ -36,10 +39,17 @@ class PhoneFetcher(
 
     /** Un essai, null si l'application n'a pas répondu à temps. */
     private fun attempt(app: App): Fetched? {
-        val task = pool.submit<Fetched> { query(app) }
+        val cancel = CancellationSignal()
+        val task = try {
+            pool.submit<Fetched> { query(app, cancel) }
+        } catch (e: RejectedExecutionException) {
+            return Fetched.Failed("lectures précédentes toujours bloquées")
+        }
         return try {
             task.get(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
+            // Prévient la source d'abandonner : interrompre le fil ne suffit pas pour une requête entre applications.
+            cancel.cancel()
             task.cancel(true)
             null
         } catch (e: ExecutionException) {
@@ -47,8 +57,8 @@ class PhoneFetcher(
         }
     }
 
-    private fun query(app: App): Fetched {
-        val cursor = ctx.contentResolver.query(Uri.parse("content://${app.authority}/ligne"), null, null, null, null)
+    private fun query(app: App, cancel: CancellationSignal): Fetched {
+        val cursor = ctx.contentResolver.query(Uri.parse("content://${app.authority}/ligne"), null, null, null, null, cancel)
             ?: return Fetched.Failed("aucune réponse")
         return cursor.use { c ->
             val column = c.getColumnIndex("json")
@@ -77,7 +87,11 @@ class PhoneFetcher(
     private fun owner(app: App): String? = ctx.packageManager.resolveContentProvider(app.authority, 0)?.packageName
 
     companion object {
-        private val pool = Executors.newCachedThreadPool { r -> Thread(r, "centre-lecture").apply { isDaemon = true } }
+        /** Plafonné : une source qui ne répond jamais ne doit pas empiler des fils toutes les 5 minutes. */
+        private const val MAX_THREADS = 16
+        private val pool = ThreadPoolExecutor(0, MAX_THREADS, 60, TimeUnit.SECONDS, SynchronousQueue()) { r ->
+            Thread(r, "centre-lecture").apply { isDaemon = true }
+        }
 
         /** Empreinte SHA-256 du certificat actuel d'un paquet (donnée publique), null si illisible. */
         fun fingerprint(ctx: Context, pkg: String): String? = runCatching {

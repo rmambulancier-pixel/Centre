@@ -27,14 +27,15 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 /** Widget aux deux tailles de Mickaël, dessiné par le vrai code. Valeurs inventées. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "fr-w443dp-h986dp-390dpi")
+@Config(sdk = [37], qualifiers = "fr-w443dp-h986dp-390dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class WidgetTest {
     private val ctx: Context = RuntimeEnvironment.getApplication()
     private val small = SizeF(402f, 338f)
     private val large = SizeF(402f, 455f)
 
-    private fun renderer() = WidgetRenderer(ctx, ::dress) { app ->
+    private var stamp: Stamp? = Stamp("lu à 20h48")
+    private fun renderer() = WidgetRenderer(ctx, stamp, ::dress) { app ->
         val f = File(System.getProperty("centre.icones").orEmpty(), "${app.name}.png")
         if (f.isFile) BitmapDrawable(ctx.resources, BitmapFactory.decodeFile(f.path)) else ColorDrawable(WidgetRenderer.appColor(app))
     }
@@ -85,7 +86,7 @@ class WidgetTest {
     /** En-tête et textes des barres affichés en entier (constaté coupés en 0.2 sur le Pixel). */
     private fun uncut(v: View) {
         val row = v.findViewById<ViewGroup>(R.id.lignes).getChildAt(0)
-        listOf(v.findViewById<TextView>(R.id.titre), row.findViewById(R.id.barre1_texte), row.findViewById(R.id.barre2_texte)).forEach {
+        listOf(v.findViewById<TextView>(R.id.titre), v.findViewById(R.id.date), v.findViewById(R.id.etat), row.findViewById(R.id.barre1_texte), row.findViewById(R.id.barre2_texte)).forEach {
             assertTrue("coupé : ${it.text}", it.paint.measureText(it.text.toString()) <= it.width)
         }
     }
@@ -119,6 +120,45 @@ class WidgetTest {
             view(worst, size).let { (v, f) -> println("pire $name $f"); save(v, "widget-$name-pire"); whole(v, 4) }
             view(broken, size).let { (v, _) -> save(v, "widget-$name-illisible"); whole(v, 4) }
             view(usual.dropLast(1), size).let { (v, _) -> save(v, "widget-$name-sans-coffre"); whole(v, 3) }
+        }
+    }
+
+    @Test fun `anomalie et donnees anciennes, visibles et entieres`() {
+        stamp = Stamp("12 anomalies", alert = true)
+        val old = usual.map { if (it.app == App.MONEYPILOT) it.copy(dataDay = java.time.LocalDate.of(2026, 1, 16)) else it }
+        for ((size, name) in listOf(small to "5x3", large to "5x4")) view(old, size).let { (v, _) ->
+            save(v, "widget-$name-anomalie"); whole(v, 4); uncut(v)
+            assertEquals(" · 12 anomalies", v.findViewById<TextView>(R.id.etat).text.toString())
+            val detail = v.findViewById<ViewGroup>(R.id.lignes).getChildAt(2).findViewById<TextView>(R.id.detail)
+            assertTrue(detail.text.toString(), detail.text.endsWith(" · données du 16 janv."))
+            assertEquals("coupé", 0, detail.layout.getEllipsisCount(0))
+        }
+    }
+
+    /** Lignes que Coffre publie depuis sa version 2.1.0 : nature de l'échéance, nombre d'autres alertes, compte à rebours. */
+    @Test fun `Coffre, titre long, pastille et titre seul`() {
+        val yesterday = java.time.LocalDate.of(2026, 1, 16)
+        val cases = listOf(
+            Line(App.COFFRE, "Recours à déposer, 2 autres", "aujourd'hui", Tone.RED),
+            Line(App.COFFRE, "Réponse à envoyer", "demain", Tone.ORANGE),
+            Line(App.COFFRE, "Observations écrites à déposer, 12 autres", "retard 2 j", Tone.RED),
+            Line(App.COFFRE, "Recours à déposer, 2 autres", "J-4", Tone.ORANGE, dataDay = yesterday),
+            Line(App.COFFRE, "3 documents à traiter", "", Tone.ORANGE),
+            Line(App.COFFRE, "3 documents à traiter", "", Tone.ORANGE, dataDay = yesterday),
+        )
+        cases.forEachIndexed { i, line ->
+            for ((size, name) in listOf(small to "5x3", large to "5x4")) {
+                val (v, fit) = view(usual.dropLast(1) + line, size)
+                println("Coffre $i $name $fit")
+                save(v, "coffre-$i-$name"); whole(v, 4); uncut(v)
+                val row = v.findViewById<ViewGroup>(R.id.lignes).getChildAt(3)
+                val title = row.findViewById<TextView>(R.id.principal)
+                val pill = row.findViewById<TextView>(R.id.pastille)
+                assertEquals("titre coupé", 0, title.layout.getEllipsisCount(title.lineCount - 1))
+                assertEquals(line.main, if (line.status.isEmpty()) View.GONE else View.VISIBLE, pill.visibility)
+                if (line.status.isNotEmpty()) assertTrue("pastille coupée", pill.paint.measureText(line.status) <= pill.width - pill.paddingLeft - pill.paddingRight)
+                assertEquals(line.main, if (line.dataDay == null) View.GONE else View.VISIBLE, row.findViewById<View>(R.id.detail).visibility)
+            }
         }
     }
 
@@ -173,4 +213,23 @@ class WidgetTest {
             (0 until all.length).map { all.item(it).nodeName }.forEach { assertTrue("${f.name} : $it", it in allowed) }
         }
     }
+
+    /** Android 17 refuse un widget dont les images dépassent 6 octets par pixel d'écran et par octet : on en reste très loin. */
+    @Test fun `images du widget bien sous la limite d Android 17`() {
+        val d = ctx.resources.displayMetrics
+        val limit = 6L * d.widthPixels * d.heightPixels
+        for (size in listOf(small, large)) {
+            val (v, _) = view(usual, size)
+            fun bytes(x: View): Long = when (x) {
+                is android.widget.ImageView -> (x.drawable as? BitmapDrawable)?.bitmap?.allocationByteCount?.toLong() ?: 0L
+                is ViewGroup -> (0 until x.childCount).sumOf { bytes(x.getChildAt(it)) }
+                else -> 0L
+            }
+            val total = bytes(v)
+            println("images du widget : $total octets, limite $limit")
+            assertTrue("icônes absentes", total > 0)
+            assertTrue("$total octets", total < limit / 4)
+        }
+    }
+
 }

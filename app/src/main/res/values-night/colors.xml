@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Écran de Centre, thème sombre : les couleurs d'avant. -->
+<resources>
+    <color name="page">#FF0F1419</color>
+    <color name="carte">#FF1A2129</color>
+    <color name="texte">#FFFFFFFF</color>
+    <color name="texte_doux">#FFA9B4C0</color>
+    <color name="vert">#FF7DD69B</color>
+    <color name="orange">#FFF5B54A</color>
+    <color name="rouge">#FFF2647A</color>
+    <color name="accent">#FF7FB2FF</color>
+</resources>

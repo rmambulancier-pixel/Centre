@@ -8,25 +8,27 @@ enum class Cause(val label: String, val urgent: Boolean = false) {
     ALARME("alarme"),
     ANDROID("Android"),
     TAILLE("widget posé ou redimensionné", urgent = true),
+    OUVERTURE("ouverture de Centre", urgent = true),
     MAIN("à la main", urgent = true),
 }
 
 /** Une relecture : quand, pourquoi, et quelles lignes ont changé. Aucune valeur lue n'y est notée. */
 data class Entry(val at: Long, val causes: List<Cause>, val changed: List<App>, val fields: Map<App, List<String>> = emptyMap())
 
-/** Noms des éléments d'une ligne qui diffèrent. Jamais leurs valeurs. */
-fun differences(before: Reading?, after: Reading?): List<String> {
-    if (before == null || after == null) return listOf(if (before == null) "ligne apparue" else "ligne disparue")
+/**
+ * Ce qui a changé à l'écran : noms des éléments, jamais leurs valeurs. Un élément publié mais non affiché ne compte pas.
+ * Une ligne illisible n'est pas une nouveauté : elle est notée comme anomalie.
+ */
+fun differences(before: Line?, after: Line?): List<String> {
+    val a = before?.takeIf { !it.muted }
+    val b = after?.takeIf { !it.muted }
+    if (a == null || b == null) return if (a === b) emptyList() else listOf(if (a == null) "ligne apparue" else "ligne disparue")
     return listOfNotNull(
-        "titre".takeIf { before.main != after.main },
-        "statut".takeIf { before.status != after.status },
-        "couleur".takeIf { before.tone != after.tone },
-        "libellé de barre".takeIf { before.bars.map { it.label } != after.bars.map { it.label } },
-        "valeur de barre".takeIf { before.bars.map { it.value } != after.bars.map { it.value } },
-        "remplissage de barre".takeIf { before.bars.map { it.percent } != after.bars.map { it.percent } },
-        "couleur de barre".takeIf { before.bars.map { it.tone } != after.bars.map { it.tone } },
-        "bénéfice".takeIf { before.profit != after.profit },
-        "barres écartées".takeIf { before.rejected != after.rejected },
+        "titre".takeIf { a.main != b.main },
+        "statut".takeIf { a.status != b.status },
+        "couleur".takeIf { a.tone != b.tone },
+        "barres".takeIf { a.bars != b.bars },
+        "jour des données".takeIf { a.dataDay != b.dataDay },
     )
 }
 
