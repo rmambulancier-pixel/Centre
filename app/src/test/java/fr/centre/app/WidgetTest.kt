@@ -232,4 +232,18 @@ class WidgetTest {
         }
     }
 
+
+    @Test fun `widget inchange, rien n est remesure`() {
+        val measures = Measures()
+        var inflated = 0
+        fun render(lines: List<Line>) = WidgetRenderer(ctx, stamp, { inflated++ }, measures, { ColorDrawable(0) }).render(lines, listOf(small, large))
+        val first = render(usual).second
+        assertTrue(inflated > 0)
+        inflated = 0
+        assertEquals(first, render(usual).second)
+        assertEquals("vues recréées pour mesurer", 0, inflated)
+        render(worst)
+        assertTrue("un changement doit être mesuré", inflated > 0)
+    }
+
 }

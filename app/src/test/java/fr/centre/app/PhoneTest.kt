@@ -165,7 +165,7 @@ class PhoneTest {
         val activity = Robolectric.buildActivity(DiagnosticActivity::class.java).setup().get()
         activity.show(emptyList(), emptyMap(), emptyList())
         val all = texts(activity.window.decorView)
-        assertTrue("$all", all.any { "arrêté par une anomalie 1 fois" in it })
+        assertTrue("$all", all.any { "Arrêts sur 7 jours (1)" in it })
         assertTrue("$all", all.any { "excessive cpu 6600 during 300105" in it })
         assertTrue(activity.report!!, "excessive cpu 6600" in activity.report!!)
     }
@@ -185,6 +185,34 @@ class PhoneTest {
 
     @Test fun `seuls alarme et signal attendent l ecran`() {
         Cause.entries.forEach { assertEquals(it == Cause.ALARME || it == Cause.SIGNAL, Refresher.unseen(it, false)); assertFalse(Refresher.unseen(it, true)) }
+    }
+
+    private fun etal(estime: String) = (Contract.parse(App.ETAL,
+        """{"version":1,"principal":"Ventes","benefice":{"texte":"Bénéfice 57 %","ton":"vert"$estime}}""") as Parsed.Ok).reading.profit!!
+
+    @Test fun `charges estimees, annoncees et sans couleur de reussite`() {
+        assertEquals("est. Bénéfice 57 %", etal(",\"estime\":true").shownText)
+        assertEquals(Tone.NORMAL, etal(",\"estime\":true").shownTone)
+        for (sure in listOf(etal(""), etal(",\"estime\":false"), etal(",\"estime\":\"oui\""))) {
+            assertEquals("Bénéfice 57 %", sure.shownText); assertEquals(Tone.GREEN, sure.shownTone)
+        }
+        assertNull(etal("").estimated)
+        assertEquals("Est. 57 %", Profit("Est. 57 %", Tone.GREEN, true).shownText)
+        val states = listOf(
+            SourceState(App.ETAL, true, true, Reading("Ventes", "", Tone.NORMAL, emptyList(), etal(",\"estime\":true")), false, Memo()),
+            SourceState(App.MONEYPILOT, true, true, Reading("Budget", "statut", Tone.NORMAL, emptyList()), false, Memo()),
+        )
+        val row = Lines.of(states).single { it.app == App.MONEYPILOT }
+        assertEquals("est. Bénéfice 57 %", row.status)
+        assertEquals(Tone.NORMAL, row.tone)
+    }
+
+    @Test fun `signaux rapproches, une lecture par tranche de 30 secondes sans rien perdre`() {
+        assertEquals(0, Refresher.signalWait(100_000, 70_000))
+        assertEquals(20_000, Refresher.signalWait(100_000, 90_000))
+        assertEquals(Alarm.DELAY_MS, Refresher.nextDelay(100_000, 0))
+        assertEquals(20_000, Refresher.nextDelay(100_000, 120_000))
+        assertEquals(1_000, Refresher.nextDelay(100_000, 90_000))
     }
 
     @Test fun `arrets anormaux seuls retenus`() {

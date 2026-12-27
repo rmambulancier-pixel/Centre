@@ -6,7 +6,7 @@ d'accès à internet ; seule permission, l'alarme précise. Aucun calcul, aucun 
 
 ## État
 
-Version 0.6.2, pour Android 17 (API 37.2 à la compilation, cible 37, Android 12 au minimum) : widget à 5 × 3 et 5 × 4, relecture sur signal et par alarme sans réveil, y compris en économie de batterie,
+Version 0.7.0, pour Android 17 (API 37.2 à la compilation, cible 37, Android 12 au minimum) : widget à 5 × 3 et 5 × 4, relecture sur signal et par alarme sans réveil, y compris en économie de batterie,
 contrôle automatique des quatre sources, précisions publiées par les sources, mesures sur 7 jours,
 écran clair ou sombre, rapport sans aucune valeur à partager.
 
@@ -46,6 +46,9 @@ ou le nombre d'anomalies s'il y en a.
 3. Rythme d'Android, 30 minutes.
 
 Écran éteint, l'alarme et les signaux ne lisent ni ne dessinent rien : nouvel essai une minute après.
+
+Des signaux rapprochés ne font pas lire les sources plus d'une fois par tranche de 30 secondes ; le dernier est servi par
+l'alarme. Les mesures du widget sont gardées en mémoire tant que les lignes et l'écran ne changent pas.
 
 ## Compiler et signer
 

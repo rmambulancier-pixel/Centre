@@ -33,6 +33,11 @@ object Report {
         }
 
         appendLine()
+        val installed = Exits.installedAt(ctx)
+        appendLine("Arrêts depuis la version installée ${DiagnosticActivity.moment(installed) ?: "à une date inconnue"} : ${exits.count { it.at > installed }}")
+        states.firstOrNull { it.app == App.ETAL }?.reading?.profit?.let {
+            appendLine("Charges d'Étal : " + when (it.estimated) { true -> "estimées"; false -> "complètes"; null -> "non précisé par Étal" })
+        }
         if (exits.isEmpty()) appendLine("Aucun arrêt anormal de Centre")
         exits.forEach { appendLine("Arrêt de Centre ${DiagnosticActivity.moment(it.at)} : ${it.label} [${it.proof}]") }
         appendLine("Processeur utilisé par ce processus : ${Process.getElapsedCpuTime() / 1000} s en ${(SystemClock.uptimeMillis() - Process.getStartUptimeMillis()) / 1000} s d'éveil")

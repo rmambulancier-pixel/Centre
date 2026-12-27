@@ -40,6 +40,29 @@ enum class Look(val label: String, val names: Boolean, val title: Float, val det
 data class Fit(val size: SizeF, val look: Look, val needed: Float, val extra: Float)
 
 /**
+ * Mesures gardées en mémoire d'une relecture à l'autre : tant que les lignes et l'écran ne changent pas, rien n'est
+ * recréé pour être mesuré. Rien n'est écrit sur le téléphone. À utiliser depuis un seul fil.
+ */
+class Measures {
+    private var screen = ""
+    internal val heads = mutableMapOf<Triple<Float, Int, Boolean>, Float>()
+    internal val rows = mutableMapOf<Triple<Line, Look, Float>, RowSizes>()
+    internal val fits = mutableMapOf<Triple<List<Line>, SizeF, Boolean>, Fit>()
+
+    /** Vide tout si l'écran ou la taille du texte ont changé, ou si trop de lignes différentes se sont accumulées. */
+    internal fun check(config: String) {
+        if (config == screen && rows.size < LIMIT && fits.size < LIMIT) return
+        screen = config
+        heads.clear(); rows.clear(); fits.clear()
+    }
+
+    private companion object { const val LIMIT = 64 }
+}
+
+/** Tailles calculées pour une ligne : titre et détail en sp, largeur des barres en dp. */
+internal class RowSizes(val title: Float, val detail: Float, val bars: Float)
+
+/**
  * Dessine le widget. Pour chaque taille annoncée par le lanceur, Centre mesure vraiment la hauteur du contenu et garde la
  * présentation la plus ample qui tient entière : ni seuil fixe (LECONS.md, 6), ni ligne coupée. La place restante est
  * partagée entre les lignes, avec une limite pour éviter les grands vides.
@@ -50,19 +73,16 @@ class WidgetRenderer(
     private val stamp: Stamp? = null,
     /** Après la création des vues à mesurer : les tests y posent la police du Pixel. */
     private val onInflate: (View) -> Unit = {},
+    private val measures: Measures = Measures(),
     private val iconOf: (App) -> Drawable? = { icon(ctx, it) },
 ) {
     private val density = ctx.resources.displayMetrics.density
-    private val headScales = mutableMapOf<Float, Float>()
-    private val fitted = mutableMapOf<Triple<Line, Look, Float>, Sizes>()
     private val icons = mutableMapOf<Pair<App, Int>, Bitmap?>()
     private val launches = mutableMapOf<App, Intent?>()
 
-    /** Tailles calculées pour une ligne : titre et détail en sp, largeur des barres en dp. */
-    private class Sizes(val title: Float, val detail: Float, val bars: Float)
-
     fun render(lines: List<Line>, sizes: List<SizeF>): Pair<RemoteViews, List<Fit>> {
-        val fits = sizes.distinct().map { fit(lines, it) }
+        measures.check("$density/${ctx.resources.configuration.fontScale}")
+        val fits = sizes.distinct().map { measures.fits.getOrPut(Triple(lines, it, stamp?.alert == true)) { fit(lines, it) } }
         val views = fits.associate { it.size to build(lines, it.look, it.extra, it.size.width, final = true) }
         return (if (views.size == 1) views.values.single() else RemoteViews(views)) to fits
     }
@@ -98,7 +118,7 @@ class WidgetRenderer(
     private fun textWidth(v: TextView, text: CharSequence = v.text) = v.paint.measureText(text.toString())
 
     /** Réduction de l'en-tête (1 au plus) pour que le titre, la plus longue date et sa fin tiennent entiers. */
-    private fun headScale(widthDp: Float): Float = headScales.getOrPut(widthDp) {
+    private fun headScale(widthDp: Float): Float = measures.heads.getOrPut(Triple(widthDp, stamp?.text?.length ?: 0, stamp?.alert == true)) {
         val v = measured(RemoteViews(ctx.packageName, R.layout.widget_centre).apply { head(this, 0f, 1f) }, widthDp)
         val head = v.findViewById<ViewGroup>(R.id.entete)
         val chevron = head.getChildAt(head.childCount - 1).measuredWidth
@@ -111,15 +131,15 @@ class WidgetRenderer(
     /** Largeur des barres, en dp, pour que leurs textes tiennent entiers. */
     private fun barsWidth(line: Line, look: Look, widthDp: Float): Float {
         if (line.bars.isEmpty()) return MIN_BARS
-        val v = measured(row(line, look, 0f, true, true, Sizes(look.title, look.detail, MIN_BARS)), widthDp)
+        val v = measured(row(line, look, 0f, true, true, RowSizes(look.title, look.detail, MIN_BARS)), widthDp)
         val widest = maxOf(textWidth(v.findViewById(R.id.barre1_texte)), textWidth(v.findViewById(R.id.barre2_texte)))
         return (widest / density + 2).coerceIn(MIN_BARS, MAX_BARS)
     }
 
-    private fun sizes(line: Line, look: Look, widthDp: Float): Sizes {
+    private fun sizes(line: Line, look: Look, widthDp: Float): RowSizes {
         val bars = barsWidth(line, look, widthDp)
-        val v = measured(row(line, look, 0f, true, true, Sizes(look.title, look.detail, bars)), widthDp)
-        return Sizes(fitting(v.findViewById(R.id.principal), look.title), fitting(v.findViewById(R.id.detail), look.detail), bars)
+        val v = measured(row(line, look, 0f, true, true, RowSizes(look.title, look.detail, bars)), widthDp)
+        return RowSizes(fitting(v.findViewById(R.id.principal), look.title), fitting(v.findViewById(R.id.detail), look.detail), bars)
     }
 
     /** Taille d'un texte : réduite de 2 au plus si cela lui évite une seconde ligne ou une coupure, sinon laissée telle quelle. */
@@ -149,13 +169,13 @@ class WidgetRenderer(
         rv.setTextViewText(R.id.vide, ctx.getString(R.string.widget_empty))
         rv.removeAllViews(R.id.lignes)
         lines.forEachIndexed { i, line ->
-            val sizes = fitted.getOrPut(Triple(line, look, widthDp)) { sizes(line, look, widthDp) }
+            val sizes = measures.rows.getOrPut(Triple(line, look, widthDp)) { sizes(line, look, widthDp) }
             rv.addView(R.id.lignes, row(line, look, extra, first = i == 0, last = i == lines.lastIndex, sizes, final))
         }
         return rv
     }
 
-    private fun row(line: Line, look: Look, extra: Float, first: Boolean, last: Boolean, sizes: Sizes, final: Boolean = false): RemoteViews {
+    private fun row(line: Line, look: Look, extra: Float, first: Boolean, last: Boolean, sizes: RowSizes, final: Boolean = false): RemoteViews {
         val rv = RemoteViews(ctx.packageName, R.layout.widget_ligne)
         val pad = look.pad + extra
         rv.setViewVisibility(R.id.filet, if (first) View.GONE else View.VISIBLE)

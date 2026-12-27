@@ -22,7 +22,12 @@ enum class Tone { NORMAL, GREEN, ORANGE, RED, DIM }
 
 data class Bar(val label: String, val value: String, val percent: Int, val tone: Tone)
 
-data class Profit(val text: String, val tone: Tone)
+/** [estimated] : true si Étal dit une charge manquante ou non confirmée, false s'il les dit complètes, null s'il ne dit rien. */
+data class Profit(val text: String, val tone: Tone, val estimated: Boolean? = null) {
+    /** Une estimation n'a ni couleur de réussite ni d'échec, et s'annonce comme telle. */
+    val shownText get() = if (estimated == true && !text.contains("est.", ignoreCase = true)) "est. $text" else text
+    val shownTone get() = if (estimated == true) Tone.NORMAL else tone
+}
 
 /** Précision publiée par une source pour l'écran de Centre, jamais sur le widget. */
 data class Detail(val label: String, val value: String, val tone: Tone)
@@ -69,7 +74,7 @@ object Contract {
         val bars = objects(o.optJSONArray("barres")).mapNotNull { bar(it, faults) }.take(2)
         if (bars.size < app.bars) faults += if (bars.isEmpty()) "barres absentes" else "une barre sur ${app.bars} absente"
         val profit = if (app != App.ETAL) null else o.optJSONObject("benefice")?.let { b ->
-            text(b, "texte").takeIf { it.isNotEmpty() }?.let { Profit(it, tone(b.optString("ton"))) }
+            text(b, "texte").takeIf { it.isNotEmpty() }?.let { Profit(it, tone(b.optString("ton")), b.opt("estime") as? Boolean) }
         }
         return Parsed.Ok(Reading(main, text(o, "statut"), tone(o.optString("ton")), bars, profit, dataAt(o, now, faults), details(o, faults), faults))
     }

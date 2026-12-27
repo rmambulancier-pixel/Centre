@@ -53,8 +53,8 @@ object Lines {
             val main = r?.main ?: if (s.published) UNREADABLE else NO_BUDGET
             return Line(
                 s.app, main,
-                status = profit?.text ?: r?.status.orEmpty(),
-                tone = profit?.tone ?: r?.tone ?: Tone.DIM,
+                status = profit?.shownText ?: r?.status.orEmpty(),
+                tone = profit?.shownTone ?: r?.tone ?: Tone.DIM,
                 bars = r?.bars.orEmpty(), staleAt = staleAt, muted = r == null,
             )
         }

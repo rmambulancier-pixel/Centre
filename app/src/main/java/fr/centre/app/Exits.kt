@@ -14,6 +14,9 @@ object Exits {
 
     private const val DAYS = 7L
 
+    /** Heure d'installation de la version en place : ce qui précède vient d'une autre version. */
+    fun installedAt(ctx: Context): Long = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime }.getOrDefault(0)
+
     fun recent(ctx: Context, now: Long = System.currentTimeMillis()): List<Exit> = runCatching {
         ctx.getSystemService(ActivityManager::class.java)
             .getHistoricalProcessExitReasons(null, 0, 20)

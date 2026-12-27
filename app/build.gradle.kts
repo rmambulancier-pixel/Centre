@@ -15,8 +15,8 @@ android {
         applicationId = "fr.centre.app"
         minSdk = 31
         targetSdk = 37
-        versionCode = 12
-        versionName = "0.6.2"
+        versionCode = 13
+        versionName = "0.7.0"
     }
     signingConfigs {
         if (keystore != null) create("centre") {

@@ -141,10 +141,14 @@ class DiagnosticActivity : Activity() {
         else line("${ongoing.size} anomalie${s(ongoing.size)} en ce moment", color(R.color.orange), size = 17f)
         ongoing.forEach { field("${it.app.label} ${it.version}", "${it.text}, depuis ${moment(it.first)}") }
         if (exits.isNotEmpty()) {
+            // Ce qui compte : un arrêt de la version installée. Les plus anciens restent visibles, sans alarmer.
+            val installed = Exits.installedAt(this@DiagnosticActivity)
+            val recent = exits.count { it.at > installed }
             val last = exits.maxBy { it.at }
-            line("Centre arrêté par une anomalie ${exits.size} fois sur 7 jours", color(R.color.rouge), size = 17f)
-            field("Dernier arrêt ${moment(last.at)}", last.label, color(R.color.rouge))
-            fold("arrets", "Tous les arrêts (${exits.size})") {
+            if (recent > 0) line("Centre arrêté $recent fois depuis cette version", color(R.color.rouge), size = 17f)
+            else line("Aucun arrêt de Centre depuis cette version, installée ${moment(installed)}", color(R.color.texte), top = 8)
+            field("Dernier arrêt ${moment(last.at)}", last.label, color(if (recent > 0) R.color.rouge else R.color.texte_doux))
+            fold("arrets", "Arrêts sur 7 jours (${exits.size})") {
                 exits.forEach { field("${moment(it.at)}, ${it.label}", it.proof) }
             }
         }
@@ -165,12 +169,20 @@ class DiagnosticActivity : Activity() {
         val r = s.reading
         // Le bénéfice d'Étal prend la place du statut de MoneyPilot : sans cette ligne, il serait perdu.
         if (r != null && line != null && r.status.isNotEmpty() && r.status != line.status) field("Statut non affiché sur le widget", r.status)
+        r?.profit?.let { profit ->
+            field("Bénéfice publié, affiché sur la ligne MoneyPilot", profit.shownText)
+            when (profit.estimated) {
+                true -> line("Estimation : Étal signale une charge manquante ou non confirmée", color(R.color.orange))
+                null -> line("Étal ne dit pas si ses charges sont complètes", color(R.color.texte_doux))
+                false -> Unit
+            }
+        }
         s.faults.forEach { field("Anomalie", it, color(R.color.orange)) }
         r?.details?.forEach { pair(it.label, it.value, tone(it.tone)) }
+        pair("Lue par Centre", moment(s.memo.successAt) ?: "jamais")
         if (r != null) pair("Données vérifiées", r.dataAt?.let { moment(it) } ?: "heure non publiée")
         fold("source.${s.app.name}", "Détails techniques") {
             pair("Version installée", version ?: "inconnue")
-            pair("Dernière lecture réussie", moment(s.memo.successAt) ?: "jamais")
             pair("Dernière erreur", moment(s.memo.failureAt)?.let { it + if (s.memo.successAt > s.memo.failureAt) ", résolue" else "" } ?: "aucune")
             if (s.memo.failureAt > 0 && s.memo.failure !in s.faults) line(s.memo.failure, color(R.color.texte_doux))
         }
