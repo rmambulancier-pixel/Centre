@@ -9,7 +9,8 @@ import android.content.Context
  * Les arrêts ordinaires (mise à jour, fermeture, manque de mémoire du téléphone) ne sont pas montrés.
  */
 object Exits {
-    data class Exit(val at: Long, val label: String)
+    /** [proof] : la mesure qu'Android a notée en arrêtant Centre (description du système, mémoire, état du processus). */
+    data class Exit(val at: Long, val label: String, val proof: String = "")
 
     private const val DAYS = 7L
 
@@ -17,8 +18,15 @@ object Exits {
         ctx.getSystemService(ActivityManager::class.java)
             .getHistoricalProcessExitReasons(null, 0, 20)
             .filter { it.timestamp > now - DAYS * 24 * 3_600_000 }
-            .mapNotNull { info -> label(info.reason, info.description)?.let { Exit(info.timestamp, it) } }
+            .mapNotNull { info -> label(info.reason, info.description)?.let { Exit(info.timestamp, it, proof(info.description, info.rss, info.importance)) } }
     }.getOrDefault(emptyList())
+
+    /** La description vient d'Android, pas des applications lues : elle peut figurer au rapport. */
+    internal fun proof(description: String?, rssKb: Long, importance: Int): String = listOfNotNull(
+        description?.takeIf { it.isNotBlank() },
+        rssKb.takeIf { it > 0 }?.let { "mémoire ${it / 1024} Mo" },
+        "importance $importance",
+    ).joinToString(", ")
 
     internal fun label(reason: Int, description: String?): String? = when {
         // Sur Android 17.0 et 17.1, la limite de mémoire est dite dans la description ; depuis 17.2, dans la raison.

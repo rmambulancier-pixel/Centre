@@ -6,7 +6,7 @@ d'accès à internet ; seule permission, l'alarme précise. Aucun calcul, aucun 
 
 ## État
 
-Version 0.6.0, pour Android 17 (API 37.2 à la compilation, cible 37, Android 12 au minimum) : widget à 5 × 3 et 5 × 4, relecture sur signal et par alarme sans réveil, y compris en économie de batterie,
+Version 0.6.1, pour Android 17 (API 37.2 à la compilation, cible 37, Android 12 au minimum) : widget à 5 × 3 et 5 × 4, relecture sur signal et par alarme sans réveil, y compris en économie de batterie,
 contrôle automatique des quatre sources, précisions publiées par les sources, mesures sur 7 jours,
 écran clair ou sombre, rapport sans aucune valeur à partager.
 

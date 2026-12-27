@@ -137,10 +137,17 @@ class DiagnosticActivity : Activity() {
         val log = FaultLog(this@DiagnosticActivity)
         val (ongoing, ended) = log.entries().partition(log::ongoing)
         val present = states.count { it.installed }
-        if (ongoing.isEmpty()) line("Aucune anomalie, $present source${s(present)} vérifiée${s(present)}", color(R.color.vert), size = 17f)
+        if (ongoing.isEmpty()) line("$present source${s(present)} lue${s(present)} sans anomalie", color(R.color.vert), size = 17f)
         else line("${ongoing.size} anomalie${s(ongoing.size)} en ce moment", color(R.color.orange), size = 17f)
         ongoing.forEach { field("${it.app.label} ${it.version}", "${it.text}, depuis ${moment(it.first)}") }
-        exits.forEach { field("Centre s'est arrêté ${moment(it.at)}", it.label, color(R.color.rouge)) }
+        if (exits.isNotEmpty()) {
+            val last = exits.maxBy { it.at }
+            line("Centre arrêté par une anomalie ${exits.size} fois sur 7 jours", color(R.color.rouge), size = 17f)
+            field("Dernier arrêt ${moment(last.at)}", last.label, color(R.color.rouge))
+            fold("arrets", "Tous les arrêts (${exits.size})") {
+                exits.forEach { field("${moment(it.at)}, ${it.label}", it.proof) }
+            }
+        }
         if (ended.isNotEmpty()) fold("terminees", "Terminées, 7 jours gardés (${ended.size})") {
             ended.forEach { field("${it.app.label} ${it.version}, ${span(it.first, it.last)}", "${it.text}, ${it.count} relecture${s(it.count)}") }
         }

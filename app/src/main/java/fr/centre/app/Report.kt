@@ -2,6 +2,8 @@ package fr.centre.app
 
 import android.content.Context
 import android.os.Build
+import android.os.Process
+import android.os.SystemClock
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -32,7 +34,8 @@ object Report {
 
         appendLine()
         if (exits.isEmpty()) appendLine("Aucun arrêt anormal de Centre")
-        exits.forEach { appendLine("Arrêt de Centre ${DiagnosticActivity.moment(it.at)} : ${it.label}") }
+        exits.forEach { appendLine("Arrêt de Centre ${DiagnosticActivity.moment(it.at)} : ${it.label} [${it.proof}]") }
+        appendLine("Processeur utilisé par ce processus : ${Process.getElapsedCpuTime() / 1000} s en ${(SystemClock.uptimeMillis() - Process.getStartUptimeMillis()) / 1000} s d'éveil")
         val faults = FaultLog(ctx).entries()
         if (faults.isEmpty()) appendLine("Aucune anomalie notée sur 7 jours")
         faults.forEach { appendLine("Anomalie ${it.app.label} ${it.version}, ${DiagnosticActivity.span(it.first, it.last)} : ${own(it.text)}, ${it.count} fois") }

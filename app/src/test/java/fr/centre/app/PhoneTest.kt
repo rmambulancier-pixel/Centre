@@ -157,6 +157,19 @@ class PhoneTest {
         File("build/apercus/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    @Test fun `un arret pour consommation excessive s affiche avec sa mesure`() {
+        val am = ctx.getSystemService(android.app.ActivityManager::class.java)
+        shadowOf(am).addApplicationExitInfo(org.robolectric.shadows.ShadowActivityManager.ApplicationExitInfoBuilder.newBuilder()
+            .setProcessName(ctx.packageName).setReason(ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE)
+            .setDescription("excessive cpu 6600 during 300105").setImportance(400).setTimestamp(System.currentTimeMillis() - 60_000).build())
+        val activity = Robolectric.buildActivity(DiagnosticActivity::class.java).setup().get()
+        activity.show(emptyList(), emptyMap(), emptyList())
+        val all = texts(activity.window.decorView)
+        assertTrue("$all", all.any { "arrêté par une anomalie 1 fois" in it })
+        assertTrue("$all", all.any { "excessive cpu 6600 during 300105" in it })
+        assertTrue(activity.report!!, "excessive cpu 6600" in activity.report!!)
+    }
+
     @Test fun `arrets anormaux seuls retenus`() {
         assertEquals("trop de mémoire, arrêté par Android", Exits.label(ApplicationExitInfo.REASON_OTHER, "MemoryLimiter:AnonSwap"))
         assertEquals("trop de mémoire, arrêté par Android", Exits.label(ApplicationExitInfo.REASON_MEMORY_LIMITER, null))
@@ -164,6 +177,8 @@ class PhoneTest {
         assertEquals("plantage", Exits.label(ApplicationExitInfo.REASON_CRASH, null))
         assertNull(Exits.label(ApplicationExitInfo.REASON_USER_REQUESTED, null))
         assertNull(Exits.label(ApplicationExitInfo.REASON_LOW_MEMORY, "autre"))
+        assertEquals("excessive cpu 6600 during 300105, mémoire 80 Mo, importance 400", Exits.proof("excessive cpu 6600 during 300105", 81_920, 400))
+        assertEquals("importance 400", Exits.proof(null, 0, 400))
     }
 
     @Test fun `un recepteur est libere une seule fois, au plus tard au delai`() {
