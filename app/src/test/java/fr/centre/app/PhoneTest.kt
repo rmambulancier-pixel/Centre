@@ -170,6 +170,23 @@ class PhoneTest {
         assertTrue(activity.report!!, "excessive cpu 6600" in activity.report!!)
     }
 
+    @Test fun `ecran eteint, ni alarme ni signal ne lisent, le compte est tenu`() {
+        shadowOf(ctx.getSystemService(android.os.PowerManager::class.java)).turnScreenOn(false)
+        Refresher.fromReceiver(ctx, Cause.SIGNAL, null)
+        Refresher.fromReceiver(ctx, Cause.ALARME, null)
+        assertTrue(Journal(ctx).entries().isEmpty())
+        val day = Stats(ctx).days().single()
+        assertEquals(2, day.skipped)
+        assertEquals(0, day.reads)
+        Stats(ctx).cost(450)
+        assertEquals(450L, Stats(ctx).days().single().cpuMs)
+        assertEquals(2, Stats(ctx).days().single().skipped)
+    }
+
+    @Test fun `seuls alarme et signal attendent l ecran`() {
+        Cause.entries.forEach { assertEquals(it == Cause.ALARME || it == Cause.SIGNAL, Refresher.unseen(it, false)); assertFalse(Refresher.unseen(it, true)) }
+    }
+
     @Test fun `arrets anormaux seuls retenus`() {
         assertEquals("trop de mémoire, arrêté par Android", Exits.label(ApplicationExitInfo.REASON_OTHER, "MemoryLimiter:AnonSwap"))
         assertEquals("trop de mémoire, arrêté par Android", Exits.label(ApplicationExitInfo.REASON_MEMORY_LIMITER, null))

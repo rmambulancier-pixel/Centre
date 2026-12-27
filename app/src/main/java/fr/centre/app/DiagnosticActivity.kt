@@ -326,7 +326,9 @@ class DiagnosticActivity : Activity() {
             "Relectures : ${d.reads}, alarmes : ${d.alarms}, dont ${d.saver} en économie de batterie",
             "Ouvertures de Centre : ${d.opened}, widget de plus de 6 min : ${d.old}" + if (d.old > 0) " (pire ${d.worst} min)" else "",
             if (d.failures.isEmpty()) "Aucune lecture ratée" else "Lectures ratées : ${count(d.failures)}",
-        ).joinToString("\n")
+            if (d.cpuMs == 0L && d.skipped == 0) null
+            else "Processeur : ${d.cpuMs / 1000} s, soit ${d.cpuMs / d.reads.coerceAtLeast(1)} ms par relecture ; évitées écran éteint : ${d.skipped}",
+        ).filterNotNull().joinToString("\n")
 
         /** « le 19 décembre de 06h16 à 11h40 », ou début et fin complets si l'anomalie a passé minuit. */
         internal fun span(from: Long, to: Long, today: LocalDate = LocalDate.now()): String {

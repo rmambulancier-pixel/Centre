@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import android.util.SizeF
 import java.time.LocalTime
@@ -76,9 +77,11 @@ class SignalReceiver : BroadcastReceiver() {
 object Alarm {
     const val ACTION = "fr.centre.app.action.ALARME"
     const val DELAY_MS = 5 * 60_000L
+    /** Après une relecture évitée écran éteint : le widget est remis à jour au plus une minute après le rallumage. */
+    const val RETRY_MS = 60_000L
 
-    fun next(ctx: Context) {
-        val at = SystemClock.elapsedRealtime() + DELAY_MS
+    fun next(ctx: Context, delay: Long = DELAY_MS) {
+        val at = SystemClock.elapsedRealtime() + delay
         if (exact(ctx)) manager(ctx).setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME, at, intent(ctx))
         else manager(ctx).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME, at, intent(ctx))
     }
@@ -137,8 +140,23 @@ object Refresher {
         return once
     }
 
+    /**
+     * Écran éteint, personne ne voit le widget : alarme et signal ne lisent ni ne dessinent rien. Android rapporte le
+     * processeur au temps éveillé et arrêtait Centre la nuit (constaté sur le Pixel en 0.5.0, limite de 2 %).
+     * La pose, le redimensionnement et le démarrage du téléphone sont toujours servis.
+     */
+    internal fun unseen(cause: Cause, interactive: Boolean) = !interactive && (cause == Cause.ALARME || cause == Cause.SIGNAL)
+
+    private fun interactive(ctx: Context) = ctx.getSystemService(PowerManager::class.java).isInteractive
+
     /** Relecture demandée par un récepteur. Une relecture retardée (signaux en boucle) ne le garde pas ouvert. */
     fun fromReceiver(context: Context, cause: Cause, pending: BroadcastReceiver.PendingResult?) {
+        if (unseen(cause, interactive(context))) {
+            Stats(context).skipped()
+            if (CentreWidget.ids(context).isNotEmpty()) Alarm.next(context, Alarm.RETRY_MS)
+            pending?.finish()
+            return
+        }
         val done = bounded({ pending?.finish() }) { ms, job -> main.postDelayed(job, ms) }
         request(context, cause) { done() }
     }
@@ -154,6 +172,7 @@ object Refresher {
 
     private fun read(ctx: Context, causes: List<Cause>, finished: (Outcome) -> Unit) {
         worker().post {
+            val cpu = Process.getElapsedCpuTime()
             // Heure du début : celle qui dit avec quel retard la demande est servie.
             val at = System.currentTimeMillis()
             val states = runCatching {
@@ -163,6 +182,7 @@ object Refresher {
                 sources.readAll().also { after -> note(ctx, at, causes, before, after, fetcher) }
             }
             val outcome = states.mapCatching { it to draw(ctx, it) }
+            runCatching { Stats(ctx).cost(Process.getElapsedCpuTime() - cpu) }
             main.post { finished(outcome) }
         }
     }

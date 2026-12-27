@@ -22,6 +22,10 @@ data class Day(
     /** Âge du widget à l'ouverture, au pire, en minutes. */
     val worst: Int = 0,
     val failures: Map<App, Int> = emptyMap(),
+    /** Alarmes et signaux laissés sans lecture, écran éteint. */
+    val skipped: Int = 0,
+    /** Temps processeur des relectures, en millisecondes. */
+    val cpuMs: Long = 0,
 )
 
 /** Première relecture depuis le démarrage du téléphone : sans ouvrir Centre, elle ne doit pas venir de l'ouverture. */
@@ -45,6 +49,10 @@ class Stats(
     fun days(): List<Day> = synchronized(LOCK) { prefs.getString("jours", "").orEmpty().lines().mapNotNull(::parse) }
 
     fun alarm(saver: Boolean) = today { it.copy(alarms = it.alarms + 1, saver = it.saver + if (saver) 1 else 0) }
+
+    fun skipped() = today { it.copy(skipped = it.skipped + 1) }
+
+    fun cost(ms: Long) = today { it.copy(cpuMs = it.cpuMs + ms.coerceAtLeast(0)) }
 
     /** [previous] : heure de la relecture précédente, celle dont le widget montrait le résultat. */
     fun read(causes: List<Cause>, states: List<SourceState>, previous: Long?) {
@@ -86,7 +94,7 @@ class Stats(
     }.getOrNull()
 
     private fun write(d: Day) = listOf(
-        d.date, d.reads, d.alarms, d.saver, d.opened, d.old, d.worst, d.failures.entries.joinToString(",") { "${it.key.name}:${it.value}" }, d.version,
+        d.date, d.reads, d.alarms, d.saver, d.opened, d.old, d.worst, d.failures.entries.joinToString(",") { "${it.key.name}:${it.value}" }, d.version, d.skipped, d.cpuMs,
     ).joinToString("|")
 
     private fun parse(line: String): Day? = runCatching {
@@ -94,7 +102,8 @@ class Stats(
         val n = p.subList(1, 7).map(String::toInt)
         val failures = p[7].split(",").filter { it.isNotEmpty() }.associate { App.valueOf(it.substringBefore(':')) to it.substringAfter(':').toInt() }
         // La 0.5.0 n'écrivait pas sa version.
-        Day(LocalDate.parse(p[0]), p.getOrNull(8) ?: "0.5.0", n[0], n[1], n[2], n[3], n[4], n[5], failures)
+        Day(LocalDate.parse(p[0]), p.getOrNull(8) ?: "0.5.0", n[0], n[1], n[2], n[3], n[4], n[5], failures,
+            p.getOrNull(9)?.toInt() ?: 0, p.getOrNull(10)?.toLong() ?: 0)
     }.getOrNull()
 
     companion object {
